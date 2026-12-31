@@ -203,8 +203,8 @@ public static partial class Boutique
     public static Vector2 MeasureAppliedChip(float trackPx, float scale)
         => BoutiqueChassis.MeasureAppliedChip(trackPx, scale);
 
-    public static void DrawAppliedChip(ImDrawListPtr dl, Vector2 pos, float trackPx, float scale, Vector4 npCol)
-        => BoutiqueChassis.DrawAppliedChip(dl, pos, trackPx, scale, npCol);
+    public static void DrawAppliedChip(ImDrawListPtr dl, Vector2 pos, float trackPx, float scale, Vector4 npCol, bool lightText = false)
+        => BoutiqueChassis.DrawAppliedChip(dl, pos, trackPx, scale, npCol, lightText);
 
     public static void DrawAppliedChip(ImDrawListPtr dl, Vector2 pos, float trackPx, float scale)
         => BoutiqueChassis.DrawAppliedChip(dl, pos, trackPx, scale);
@@ -335,8 +335,8 @@ public static partial class Boutique
         => BoutiqueChassis.DrawSectionHead(roman, title, meta, smallFont, titleFont, scale);
 
     // ── Boutique colour swatch (28x28 chamfered, opens colour picker) ───
-    public static bool DrawBoutiqueColorSwatch(string id, ref Vector3 colour, float scale)
-        => BoutiqueChassis.DrawBoutiqueColorSwatch(id, ref colour, scale);
+    public static bool DrawBoutiqueColorSwatch(string id, ref Vector3 colour, float scale, Action? popupExtra = null)
+        => BoutiqueChassis.DrawBoutiqueColorSwatch(id, ref colour, scale, popupExtra);
 
     /// <summary>Legacy boutique checkbox: id, ref bool, label, description, font + descFont.</summary>
     public static bool DrawBoutiqueCheckbox(string id, ref bool value, string label,

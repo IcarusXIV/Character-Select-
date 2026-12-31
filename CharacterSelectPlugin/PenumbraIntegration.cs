@@ -1071,6 +1071,10 @@ namespace CharacterSelectPlugin
         /// </summary>
         public HashSet<string> GetOnScreenTabMods()
         {
+            // resource trees read game objects
+            if (!Plugin.Framework.IsInFrameworkUpdateThread)
+                return Plugin.Framework.RunOnFrameworkThread(GetOnScreenTabMods).GetAwaiter().GetResult();
+
             log.Information("[CRITICAL] GetOnScreenTabMods called - starting execution");
             var affectingMods = new HashSet<string>();
             

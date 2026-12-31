@@ -94,6 +94,8 @@ namespace CharacterSelectPlugin.Windows.Components
         // Temporary Secret Mode state for new designs
         private Dictionary<string, bool>? temporaryDesignSecretModState = null;
         private HashSet<string>? temporaryDesignSecretModPinOverrides = null;
+        // Holds mod options until a new design is saved
+        private CharacterDesign? newDesignDraft = null;
 
         // Design sorting
         private enum DesignSortType { Favorites, Alphabetical, Recent, Oldest, Manual }
@@ -544,6 +546,11 @@ namespace CharacterSelectPlugin.Windows.Components
             var subbarMax = new Vector2(winMax.X, subbarMin.Y + subbarH);
             var listMin = new Vector2(winPos.X, subbarMax.Y);
             var listMax = winMax;
+            if (plugin.TryOn.DesignId != null)
+            {
+                listMax.Y -= 42f * scale;
+                DrawTryOnBar(dl, new Vector2(winPos.X, listMax.Y), winMax, scale);
+            }
 
             DrawDpActionBar(dl, actionMin, actionMax, scale, time, character);
             DrawDpSearchRow(dl, searchMin, searchMax, scale);
@@ -565,6 +572,63 @@ namespace CharacterSelectPlugin.Windows.Components
 
             ImGui.EndChild();
             ImGui.PopStyleVar(2);
+        }
+
+        // Call while the apply button is hovered, returns the extra tooltip line
+        private string HandleTryOnRightClick(Character character, CharacterDesign design)
+        {
+            if (GetCurrentActiveCharacter()?.Name == character.Name) return "";
+
+            bool trying = plugin.TryOn.DesignId == design.Id;
+            if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
+            {
+                if (trying) plugin.TryOn.Stop();
+                else plugin.TryOn.Start(character, design);
+            }
+            return trying ? "\nRight-click to take it off" : "\nRight-click to try it on";
+        }
+
+        private void DrawTryOnBar(ImDrawListPtr dl, Vector2 min, Vector2 max, float scale)
+        {
+            // Resize handle sits on the left edge
+            var hitMin = new Vector2(min.X + 8f * scale, min.Y);
+            ImGui.SetCursorScreenPos(hitMin);
+            bool stop = ImGui.InvisibleButton("##dp_tryon_stop", max - hitMin);
+            bool hovered = ImGui.IsItemHovered();
+            if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+
+            var accent = Boutique.ActiveDesignAccent;
+            var ink = Boutique.SlotOrDefault("custom.button.text", new Vector4(0x1A / 255f, 0x14 / 255f, 0x08 / 255f, 1f));
+
+            dl.AddRectFilled(min, max, Boutique.U32(hovered ? accent : Boutique.Surface0));
+            dl.AddLine(min, new Vector2(max.X, min.Y), Boutique.U32(Boutique.BorderSoft), 1f * scale);
+            dl.AddRectFilled(min, new Vector2(min.X + 2f * scale, max.Y), Boutique.U32(accent));
+
+            string label = hovered ? "TAKE OFF" : "TRYING ON";
+            string full = plugin.TryOn.DesignName;
+            float textX = MathF.Round(min.X + 14f * scale);
+            float gap = 1f * scale;
+
+            float labelH, nameH;
+            using (Plugin.Instance?.OswaldSemi9?.Push()) labelH = ImGui.GetTextLineHeight();
+            using (Plugin.Instance?.OutfitMed13?.Push()) nameH = ImGui.GetTextLineHeight();
+            float labelY = MathF.Round((min.Y + max.Y - labelH - gap - nameH) * 0.5f);
+
+            using (Plugin.Instance?.OswaldSemi9?.Push())
+                Boutique.DrawTrackedText(dl, new Vector2(textX, labelY), label, Boutique.U32(hovered ? ink : accent), 1.6f * scale);
+
+            string name;
+            using (Plugin.Instance?.OutfitMed13?.Push())
+            {
+                float nameW = max.X - 10f * scale - textX;
+                name = ImGui.CalcTextSize(full).X > nameW ? TruncateWithEllipsis(full, nameW) : full;
+                dl.AddText(new Vector2(textX, MathF.Round(labelY + labelH + gap)), Boutique.U32(hovered ? ink : Boutique.Text), name);
+            }
+
+            if (hovered && name != full)
+                Boutique.Tooltip(full);
+
+            if (stop) plugin.TryOn.Stop();
         }
 
         // ── DP head strip (36px): collapse + title + count badge ──
@@ -611,14 +675,12 @@ namespace CharacterSelectPlugin.Windows.Components
                 Boutique.U32(collHovered ? Boutique.Red : Boutique.TextDim), "");
             if (collClicked) Close();
 
-            // Title on the left, bigger DESIGNS label + name (no count badge)
+            // title: DESIGNS label + name
             float titleX = min.X + padX;
             float nameMaxX = collMin.X - 10f * scale;
-            Vector4 npCol = character.NameplateColor.LengthSquared() > 0.001f
-                ? new Vector4(character.NameplateColor.X, character.NameplateColor.Y, character.NameplateColor.Z, 1f)
-                : Boutique.NpCyan;
+            Vector4 npCol = new Vector4(character.NameplateColor.X, character.NameplateColor.Y, character.NameplateColor.Z, 1f);
 
-            // "DESIGNS" label, bigger Oswald (Semi 16) for presence
+            // DESIGNS label
             using (Plugin.Instance?.OswaldSemiSmall?.Push())
             {
                 string labelText = "DESIGNS";
@@ -726,14 +788,16 @@ namespace CharacterSelectPlugin.Windows.Components
                 AddNewDesign();
             }
 
-            // ── Icon cluster (right): folder, snapshot, wardrobe | divider | search ──
+            // icon cluster: folder, snapshot, wardrobe | divider | search
 
             string[] glyphs   = { "\uf65e", "\uf030", "\uf553" };
             string[] keys     = { "folder",       "snapshot",     "wardrobe" };
             Vector4[] hovers  = { Boutique.NpAmber, Boutique.NpViolet, Boutique.CyanSoft };
 
-            string snapshotTip = "Create Design from Current Look\nDetects which Glamourer design you are wearing.";
-            if (plugin.Configuration.EnableConflictResolution)
+            string snapshotTip = plugin.Configuration.SnapshotCreatesGlamourerDesign
+                ? "Create Design from Current Look\nSaves your look as a new Glamourer design."
+                : "Create Design from Current Look\nDetects which Glamourer design you are wearing.";
+            if (!plugin.Configuration.SnapshotCreatesGlamourerDesign && plugin.Configuration.EnableConflictResolution)
                 snapshotTip += "\n\n• Click: snapshot without mod states\n• Ctrl+Shift+Click: include Conflict Resolution mod state";
             string[] tooltips = { "New folder", snapshotTip, "Open Wardrobe (visual design browser)" };
 
@@ -801,10 +865,7 @@ namespace CharacterSelectPlugin.Windows.Components
                         break;
                     case "snapshot":
                         if (activeCharacterIndex >= 0 && activeCharacterIndex < plugin.Characters.Count)
-                        {
-                            bool withCR = plugin.Configuration.EnableConflictResolution && ImGui.GetIO().KeyCtrl && ImGui.GetIO().KeyShift;
-                            CreateSmartSnapshot(plugin.Characters[activeCharacterIndex], withCR);
-                        }
+                            TriggerSnapshot(plugin.Characters[activeCharacterIndex]);
                         break;
                     case "wardrobe":
                         if (activeCharacterIndex >= 0 && activeCharacterIndex < plugin.Characters.Count)
@@ -1104,11 +1165,7 @@ namespace CharacterSelectPlugin.Windows.Components
             if (ImGui.Button($"\uf030##CreateSnapshot"))
             {
                 if (activeCharacterIndex >= 0 && activeCharacterIndex < plugin.Characters.Count)
-                {
-                    var selectedCharacter = plugin.Characters[activeCharacterIndex];
-                    bool withCR = plugin.Configuration.EnableConflictResolution && ImGui.GetIO().KeyCtrl && ImGui.GetIO().KeyShift;
-                    CreateSmartSnapshot(selectedCharacter, withCR);
-                }
+                    TriggerSnapshot(plugin.Characters[activeCharacterIndex]);
             }
 
             ImGui.PopStyleVar(1);
@@ -1347,15 +1404,11 @@ namespace CharacterSelectPlugin.Windows.Components
             }
         }
 
-        // Two-line title block. Row 1: kicker + diamond divider. Row 2: pip +
-        // design name (pip and name pair as a single identity unit). The
-        // previous single-row inline layout ran out of width for long names;
-        // pairing the pip with the name on row 2 keeps the visual coupling
-        // while giving the name full content width.
+        // two-line title: kicker row, pip + name row
         private void DrawDesignFormTitleRow(Character character, float fs)
         {
             string kicker = isNewDesign ? "NEW DESIGN" : "EDIT DESIGN";
-            Vector4? npCol = (!isNewDesign && character.NameplateColor.LengthSquared() > 0.001f)
+            Vector4? npCol = !isNewDesign
                 ? new Vector4(character.NameplateColor.X, character.NameplateColor.Y, character.NameplateColor.Z, 1f)
                 : (Vector4?)null;
             string headerTitle = isNewDesign ? "" : (originalDesignName ?? "").ToUpperInvariant();
@@ -1366,7 +1419,7 @@ namespace CharacterSelectPlugin.Windows.Components
             var rowStart = ImGui.GetCursorScreenPos();
             float availW = ImGui.GetContentRegionAvail().X;
 
-            // Tight two-line block: 24px kicker line + 22px title line.
+            // 24px kicker line + 22px title line
             float kickerLineH = 24f * fs;
             float titleLineH = hasTitle ? 22f * fs : 0f;
             float totalH = kickerLineH + titleLineH;
@@ -1552,9 +1605,12 @@ namespace CharacterSelectPlugin.Windows.Components
                     "Optional: name of a Glamourer automation. Must match exactly.",
                     w => DrawAutomationInputInline(w));
             }
-            Field("Customize+ Profile", false,
-                "Optional: select a Customize+ profile. Right-click to clear.",
-                w => DrawCustomizeInputInline(w));
+            if (plugin.Configuration.UseCustomizePlus)
+            {
+                Field("Customize+ Profile", false,
+                    "Optional: select a Customize+ profile. Right-click to clear.",
+                    w => DrawCustomizeInputInline(w));
+            }
             if (plugin.Configuration.EnableGearsetAssignments)
             {
                 Field("Assigned Gearset", false,
@@ -1717,7 +1773,8 @@ namespace CharacterSelectPlugin.Windows.Components
                 DrawAutomationField(inputWidth, scale);
             }
 
-            DrawCustomizeField(inputWidth, scale);
+            if (plugin.Configuration.UseCustomizePlus)
+                DrawCustomizeField(inputWidth, scale);
 
             if (plugin.Configuration.EnableGearsetAssignments)
             {
@@ -1980,7 +2037,7 @@ namespace CharacterSelectPlugin.Windows.Components
                 if (hasValidDesignName)
                 {
                     // Open Secret Mode mod window for this design
-                    var currentDesignForWindow = isNewDesign ? null : character.Designs.FirstOrDefault(d => d.Name == originalDesignName);
+                    var currentDesignForWindow = isNewDesign ? GetNewDesignDraft() : character.Designs.FirstOrDefault(d => d.Name == originalDesignName);
                     plugin.SecretModeModWindow.Open(
                         activeCharacterIndex,
                         modState,
@@ -2314,6 +2371,11 @@ namespace CharacterSelectPlugin.Windows.Components
             }
 
             HandleDropToRoot(anyHeaderHovered, anyRowHovered, character);
+            if (ImGui.IsMouseReleased(ImGuiMouseButton.Left))
+            {
+                draggedDesign = null;
+                draggedFolder = null;
+            }
 
             ImGui.Dummy(new Vector2(0, 12f * scale));
             ImGui.EndChild();
@@ -2370,6 +2432,9 @@ namespace CharacterSelectPlugin.Windows.Components
             ImGui.SetCursorScreenPos(headMin);
             bool clicked = ImGui.InvisibleButton("##bfolder_btn", new Vector2(headW - chevSlot, headH));
             bool hoveredHead = ImGui.IsItemHovered();
+            // A dragged item blocks IsItemHovered
+            if (draggedDesign != null || draggedFolder != null)
+                hoveredHead = ImGui.IsMouseHoveringRect(headMin, headMax, true);
             wasHovered = hoveredHead;
 
             // Drag source on the head
@@ -2978,6 +3043,10 @@ namespace CharacterSelectPlugin.Windows.Components
             ImGui.SetCursorScreenPos(min);
             bool clicked = ImGui.InvisibleButton($"##dpact_{action}", new Vector2(size, size));
             bool hovered = ImGui.IsItemHovered();
+
+            if (hovered && action == DpRowAction.Apply)
+                tooltip += HandleTryOnRightClick(character, design);
+
             if (hovered)
             {
                 if (action == DpRowAction.Apply
@@ -3115,6 +3184,7 @@ namespace CharacterSelectPlugin.Windows.Components
             }
             else
             {
+                plugin.ApplyModOptions(character, design);
                 plugin.ExecuteMacro(design.Macro, character, design.Name);
                 TrackLastUsedDesign(character, design);
             }
@@ -3674,7 +3744,7 @@ namespace CharacterSelectPlugin.Windows.Components
                 }
                 else
                 {
-                    // Regular design - just execute the macro
+                    plugin.ApplyModOptions(character, design);
                     plugin.ExecuteMacro(design.Macro, character, design.Name);
                     // Track last used design and character for auto-reapplication and UI feedback
                     plugin.Configuration.LastUsedDesignByCharacter[character.Name] = design.Name;
@@ -5260,8 +5330,16 @@ namespace CharacterSelectPlugin.Windows.Components
             }
         }
 
+        private CharacterDesign GetNewDesignDraft()
+        {
+            newDesignDraft ??= new CharacterDesign(editedDesignName, "");
+            newDesignDraft.Name = editedDesignName;
+            return newDesignDraft;
+        }
+
         private void AddNewDesign()
         {
+            newDesignDraft = null;
             isNewDesign = true;
             isEditDesignWindowOpen = true;
             plugin.IsEditDesignWindowOpen = true;
@@ -5346,6 +5424,7 @@ namespace CharacterSelectPlugin.Windows.Components
             originalDesignName = "";
             temporaryDesignSecretModState = null;
             temporaryDesignSecretModPinOverrides = null;
+            newDesignDraft = null;
         }
 
         private void SaveDesign(Character character)
@@ -5436,6 +5515,11 @@ namespace CharacterSelectPlugin.Windows.Components
                 if (temporaryDesignSecretModPinOverrides != null)
                 {
                     newDesign.SecretModPinOverrides = temporaryDesignSecretModPinOverrides;
+                }
+                if (newDesignDraft?.ModOptionSettings?.Count > 0)
+                {
+                    newDesign.ModOptionSettings = newDesignDraft.ModOptionSettings;
+                    plugin.AchievementTracker?.OnPerDesignModOptionsSet();
                 }
 
                 character.Designs.Add(newDesign);
@@ -5940,31 +6024,28 @@ namespace CharacterSelectPlugin.Windows.Components
             if (!isSnapshotDialogOpen)
                 return;
 
-            // Force window size to fit content without scrolling
+            // fixed size
             ImGui.SetNextWindowSize(new Vector2(500 * scale, 400 * scale), ImGuiCond.Always);
             ImGui.SetNextWindowPos(ImGui.GetMainViewport().GetCenter(), ImGuiCond.Appearing, new Vector2(0.5f));
+
+            if (snapshotTargetCharacter == null)
+            {
+                isSnapshotDialogOpen = false;
+                return;
+            }
 
             bool isOpen = true;
             if (ImGui.Begin("Create Design from Current Look", ref isOpen, ImGuiWindowFlags.NoResize | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse))
             {
-                if (snapshotTargetCharacter == null)
-                {
-                    ImGui.Text("Error: No character selected");
-                    ImGui.End();
-                    isSnapshotDialogOpen = false;
-                    return;
-                }
 
-                // Apply simple dialog styling
-
-                // Header with icon and styling
+                // header
                 ImGui.PushFont(UiBuilder.IconFont);
                 ImGui.TextColored(new Vector4(0.6f, 0.8f, 1.0f, 1.0f), "\uf030");
                 ImGui.PopFont();
                 ImGui.SameLine();
                 ImGui.TextColored(new Vector4(0.9f, 0.9f, 0.9f, 1.0f), "Snapshot Current Character State");
 
-                // Subtle styled separator
+                // separator
                 ImGui.PushStyleColor(ImGuiCol.Separator, new Vector4(0.4f, 0.6f, 0.8f, 0.5f));
                 ImGui.Separator();
                 ImGui.PopStyleColor();
@@ -6117,11 +6198,23 @@ namespace CharacterSelectPlugin.Windows.Components
                 {
                     isSnapshotDialogOpen = false;
                 }
-                ImGui.End();
             }
+            ImGui.End();
 
             if (!isOpen)
                 isSnapshotDialogOpen = false;
+        }
+
+        private void TriggerSnapshot(Character character)
+        {
+            if (plugin.Configuration.SnapshotCreatesGlamourerDesign)
+            {
+                OpenSnapshotDialog(character);
+                return;
+            }
+
+            bool withCR = plugin.Configuration.EnableConflictResolution && ImGui.GetIO().KeyCtrl && ImGui.GetIO().KeyShift;
+            CreateSmartSnapshot(character, withCR);
         }
 
         private void OpenSnapshotDialog(Character character)
@@ -6272,6 +6365,7 @@ namespace CharacterSelectPlugin.Windows.Components
                         {
                             Plugin.Log.Information("No currently affecting mods detected for CR design");
                         }
+                        AddTriedOnMods(newDesign);
                     }
 
                     // Save clipboard image if available
@@ -6776,6 +6870,22 @@ namespace CharacterSelectPlugin.Windows.Components
             return macro;
         }
 
+        private void AddTriedOnMods(CharacterDesign design)
+        {
+            var modsOn = plugin.TryOn.ModsOn;
+            foreach (var (mod, options) in modsOn)
+            {
+                design.SecretModState ??= new Dictionary<string, bool>();
+                design.SecretModState[mod] = true;
+                if (options.Count == 0) continue;
+
+                design.ModOptionSettings ??= new Dictionary<string, Dictionary<string, List<string>>>();
+                design.ModOptionSettings[mod] = options.ToDictionary(o => o.Key, o => new List<string>(o.Value));
+            }
+            if (modsOn.Count > 0)
+                Plugin.Log.Debug($"[TryOn] Snapshot '{design.Name}' saved with {modsOn.Count} tried on mods");
+        }
+
         private void CreateSmartSnapshotDesign((string Name, DateTimeOffset CreationDate, Guid Id) recentDesign)
         {
             try
@@ -6859,6 +6969,7 @@ namespace CharacterSelectPlugin.Windows.Components
                     {
                         Plugin.Log.Information("Smart snapshot: No currently affecting mods detected for CR design");
                     }
+                    AddTriedOnMods(newDesign);
                 }
 
                 // Handle clipboard image if available

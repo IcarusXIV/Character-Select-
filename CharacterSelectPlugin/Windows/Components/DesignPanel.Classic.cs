@@ -54,6 +54,7 @@ namespace CharacterSelectPlugin.Windows.Components
             DrawClassicImportWindow(totalScale);
             DrawClassicAdvancedModeWindow(totalScale);
             DrawClassicSnapshotDialog(totalScale);
+            DrawSmartSnapshotPicker(totalScale);
         }
 
         private void DrawClassicDesignPanelContent(float totalScale, float scaledPanelWidth)
@@ -192,14 +193,17 @@ namespace CharacterSelectPlugin.Windows.Components
             ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.4f, 0.4f, 0.4f, 0.9f)); // Medium grey
             ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.6f, 0.6f, 0.6f, 1.0f));  // Light grey
             ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.0f, 1.0f, 1.0f, 1.0f));          // White text
-            ImGui.PushStyleVar(ImGuiStyleVar.ButtonTextAlign, new Vector2(0.5f, 0.5f));        // Center icon
+            ImGui.PushStyleVar(ImGuiStyleVar.ButtonTextAlign, new Vector2(0.5f, 0.5f));        // centre icon
 
             if (ImGui.Button($"\uf030##CreateSnapshot"))
             {
                 if (activeCharacterIndex >= 0 && activeCharacterIndex < plugin.Characters.Count)
                 {
-                    var selectedCharacter = plugin.Characters[activeCharacterIndex];
-                    CreateSmartSnapshot(selectedCharacter, plugin.Configuration.EnableConflictResolution);
+                    var target = plugin.Characters[activeCharacterIndex];
+                    if (plugin.Configuration.SnapshotCreatesGlamourerDesign)
+                        OpenSnapshotDialog(target);
+                    else
+                        CreateSmartSnapshot(target, plugin.Configuration.EnableConflictResolution);
                 }
             }
 
@@ -210,9 +214,11 @@ namespace CharacterSelectPlugin.Windows.Components
 
             if (ImGui.IsItemHovered())
             {
-                string tooltip = plugin.Configuration.EnableConflictResolution
-                    ? "Snapshot current look as a new Design (with Conflict Resolution)"
-                    : "Snapshot current look as a new Design";
+                string tooltip = plugin.Configuration.SnapshotCreatesGlamourerDesign
+                    ? "Snapshot current look as a new Design\nSaves your look as a new Glamourer design."
+                    : plugin.Configuration.EnableConflictResolution
+                        ? "Snapshot current look as a new Design (with Conflict Resolution)"
+                        : "Snapshot current look as a new Design";
                 ImGui.SetTooltip(tooltip);
             }
 
@@ -369,7 +375,8 @@ namespace CharacterSelectPlugin.Windows.Components
                 DrawClassicAutomationField(inputWidth, scale);
             }
 
-            DrawClassicCustomizeField(inputWidth, scale);
+            if (plugin.Configuration.UseCustomizePlus)
+                DrawClassicCustomizeField(inputWidth, scale);
 
             if (plugin.Configuration.EnableGearsetAssignments)
             {
@@ -759,7 +766,7 @@ namespace CharacterSelectPlugin.Windows.Components
                 if (hasValidDesignName)
                 {
                     // Open Secret Mode mod window for this design
-                    var currentDesignForWindow = isNewDesign ? null : character.Designs.FirstOrDefault(d => d.Name == originalDesignName);
+                    var currentDesignForWindow = isNewDesign ? GetNewDesignDraft() : character.Designs.FirstOrDefault(d => d.Name == originalDesignName);
                     plugin.SecretModeModWindow.Open(
                         activeCharacterIndex,
                         modState,
@@ -1016,6 +1023,10 @@ namespace CharacterSelectPlugin.Windows.Components
 {
             float remainingHeight = ImGui.GetContentRegionAvail().Y;
 
+            bool tryingOn = plugin.TryOn.DesignId != null;
+            if (tryingOn)
+                remainingHeight -= ImGui.GetFrameHeightWithSpacing();
+
             // Minimum height
             remainingHeight = Math.Max(remainingHeight, 100f * scale);
 
@@ -1049,6 +1060,27 @@ namespace CharacterSelectPlugin.Windows.Components
             ClassicHandleDropToRoot(anyHeaderHovered, anyRowHovered, character);
 
             ImGui.EndChild();
+
+            if (tryingOn)
+                DrawClassicTryOnBar();
+        }
+
+        private void DrawClassicTryOnBar()
+        {
+            float right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
+            float btnW = ImGui.CalcTextSize("Take off").X + ImGui.GetStyle().FramePadding.X * 2f;
+            float textW = ImGui.GetContentRegionAvail().X - btnW - ImGui.GetStyle().ItemSpacing.X;
+
+            string full = $"Trying on {plugin.TryOn.DesignName}";
+            string text = ImGui.CalcTextSize(full).X > textW ? TruncateWithEllipsis(full, textW) : full;
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(text);
+            if (text != full && ImGui.IsItemHovered())
+                ImGui.SetTooltip(full);
+
+            ImGui.SameLine(right - btnW);
+            if (ImGui.Button("Take off##tryOn"))
+                plugin.TryOn.Stop();
         }
 
         private void DrawClassicFolderItem(Character character, DesignFolder folder, ref bool wasHovered, float scale)
@@ -1542,7 +1574,7 @@ namespace CharacterSelectPlugin.Windows.Components
                 }
                 else
                 {
-                    // Regular design - just execute the macro
+                    plugin.ApplyModOptions(character, design);
                     plugin.ExecuteMacro(design.Macro, character, design.Name);
                     // Track last used design and character for auto-reapplication and UI feedback
                     plugin.Configuration.LastUsedDesignByCharacter[character.Name] = design.Name;
@@ -1570,7 +1602,7 @@ namespace CharacterSelectPlugin.Windows.Components
             if (ImGui.IsItemHovered())
             {
                 ImGui.BeginTooltip();
-                ImGui.Text("Apply Design");
+                ImGui.Text("Apply Design" + HandleTryOnRightClick(character, design));
 
                 // Preview image in tooltip
                 if (!string.IsNullOrEmpty(design.PreviewImagePath) && File.Exists(design.PreviewImagePath))

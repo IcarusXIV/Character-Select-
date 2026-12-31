@@ -1718,6 +1718,74 @@ namespace CharacterSelectPlugin.Windows.Components
                     }
                 });
 
+            Boutique.SettingRow("beh.showInGPose", "Show CS+ in GPose",
+                "Keeps CS+ windows on screen while GPose is active, overriding Dalamud's own \"hide plugin windows in GPose\" setting. Hiding the game HUD still hides CS+ along with it.",
+                toggleW, scale,
+                () =>
+                {
+                    bool v = plugin.Configuration.ShowInGPose;
+                    if (Boutique.TogglePill("beh.showInGPose", ref v, scale))
+                    {
+                        plugin.Configuration.ShowInGPose = v;
+                        plugin.Configuration.Save();
+                        Plugin.PluginInterface.UiBuilder.DisableGposeUiHide = v;
+                    }
+                });
+
+            Boutique.SettingRow("beh.snapshotCreatesDesign", "Snapshot creates a Glamourer design",
+                "The Design Panel's camera button saves your current look as a new Glamourer design. When this is off, your look needs to be saved in Glamourer first.",
+                toggleW, scale,
+                () =>
+                {
+                    bool v = plugin.Configuration.SnapshotCreatesGlamourerDesign;
+                    if (Boutique.TogglePill("beh.snapshotCreatesDesign", ref v, scale))
+                    {
+                        plugin.Configuration.SnapshotCreatesGlamourerDesign = v;
+                        plugin.Configuration.Save();
+                    }
+                });
+
+            Boutique.SubSectionHeader("PLUGINS YOU USE", null, scale);
+
+            Boutique.SettingRow("beh.useCustomizePlus", "I use Customize+",
+                "Turn this off if you don't use Customize+. CS+ hides its fields and stops sending it commands.",
+                toggleW, scale,
+                () =>
+                {
+                    bool v = plugin.Configuration.UseCustomizePlus;
+                    if (Boutique.TogglePill("beh.useCustomizePlus", ref v, scale))
+                    {
+                        plugin.Configuration.UseCustomizePlus = v;
+                        plugin.Configuration.Save();
+                    }
+                });
+
+            Boutique.SettingRow("beh.useHonorific", "I use Honorific",
+                "Turn this off if you don't use Honorific. CS+ hides its fields and stops sending it commands.",
+                toggleW, scale,
+                () =>
+                {
+                    bool v = plugin.Configuration.UseHonorific;
+                    if (Boutique.TogglePill("beh.useHonorific", ref v, scale))
+                    {
+                        plugin.Configuration.UseHonorific = v;
+                        plugin.Configuration.Save();
+                    }
+                });
+
+            Boutique.SettingRow("beh.useMoodles", "I use Moodles",
+                "Turn this off if you don't use Moodles. CS+ hides its fields and stops sending it commands.",
+                toggleW, scale,
+                () =>
+                {
+                    bool v = plugin.Configuration.UseMoodles;
+                    if (Boutique.TogglePill("beh.useMoodles", ref v, scale))
+                    {
+                        plugin.Configuration.UseMoodles = v;
+                        plugin.Configuration.Save();
+                    }
+                });
+
             // ── Context Menu Options ──
             Boutique.SubSectionHeader("CONTEXT MENU OPTIONS", null, scale);
 
@@ -2527,11 +2595,6 @@ namespace CharacterSelectPlugin.Windows.Components
                 "RP Profile required",
                 "Each character needs Pronouns set in their RP Profile for this to apply. Characters without pronouns are skipped and the game's default text is shown unchanged.",
                 scale);
-            Boutique.Callout(Boutique.CalloutKind.Warning, FontAwesomeIcon.ExclamationTriangle,
-                "They/Them note",
-                "Users with They/Them pronouns may occasionally see garbled text in chat. Switch between chat tabs to refresh the display if this happens.",
-                scale);
-
             // Master toggle
             Boutique.SettingRow("dlg.master", "Enable Immersive Dialogue",
                 "Replaces NPC dialogue text with your CS+ Character's name and pronouns instead of your game character. Requires an active CS+ character with RP Profile data.",
@@ -2545,25 +2608,15 @@ namespace CharacterSelectPlugin.Windows.Components
                         plugin.Configuration.EnableDialogueIntegration = v;
                         if (!v)
                         {
-                            plugin.Configuration.EnableLuaHookDialogue = false;
                             plugin.Configuration.ReplaceNameInDialogue = false;
                             plugin.Configuration.ReplacePronounsInDialogue = false;
                             plugin.Configuration.ReplaceGenderedTerms = false;
-                            plugin.Configuration.EnableAdvancedTitleReplacement = false;
-                            plugin.Configuration.EnableSmartGrammarInDialogue = false;
-                            plugin.Configuration.EnableRaceReplacement = false;
-                            plugin.Configuration.ShowDialogueReplacementPreview = false;
                         }
                         else
                         {
-                            plugin.Configuration.EnableLuaHookDialogue = true;
                             plugin.Configuration.ReplaceNameInDialogue = true;
                             plugin.Configuration.ReplacePronounsInDialogue = true;
                             plugin.Configuration.ReplaceGenderedTerms = true;
-                            plugin.Configuration.EnableAdvancedTitleReplacement = true;
-                            plugin.Configuration.EnableSmartGrammarInDialogue = true;
-                            plugin.Configuration.EnableRaceReplacement = true;
-                            plugin.Configuration.ShowDialogueReplacementPreview = false;
                             plugin.EnsureDialogueProcessorInitialized();
                         }
                         plugin.Configuration.Save();
@@ -2648,6 +2701,21 @@ namespace CharacterSelectPlugin.Windows.Components
                         subOption: true);
                     ImGui.Unindent(20f * scale);
                 }
+
+#if DEV_BUILD
+                Boutique.SettingRow("dlg.debugLog", "Log rewrites to /xllog",
+                    "Writes every dialogue line the plugin changes, before and after, to the Dalamud log. Handy when something reads wrong.",
+                    toggleW, scale,
+                    () =>
+                    {
+                        bool v = plugin.Configuration.EnableDialogueDebugLog;
+                        if (Boutique.TogglePill("dlg.debugLog", ref v, scale))
+                        {
+                            plugin.Configuration.EnableDialogueDebugLog = v;
+                            plugin.Configuration.Save();
+                        }
+                    });
+#endif
 
                 // Inline preview line (italic-feel via TextDim, no callout box).
                 var characterName = plugin.Characters.FirstOrDefault()?.Name ?? "Warrior of Light";
@@ -2816,7 +2884,7 @@ namespace CharacterSelectPlugin.Windows.Components
             Boutique.SubSectionHeader("OTHER CS+ USERS", null, scale);
 
             Boutique.SettingRow("ns.enableShared", "Show other CS+ users' names",
-                "See other CS+ users' character names instead of their in-game names. Only shows for users who have opted in. Independent of self-name replacement.",
+                "See other CS+ users' character names instead of their in-game names. Only shows for users who have opted in. Independent of self-name replacement. Also works through your sync service with people you're paired with.",
                 toggleW, scale,
                 () =>
                 {
@@ -3936,7 +4004,7 @@ namespace CharacterSelectPlugin.Windows.Components
             (24u, "White Mage", "Healer"), (28u, "Scholar", "Healer"), (33u, "Astrologian", "Healer"), (40u, "Sage", "Healer"),
             (6u, "Conjurer", "Healer"),
             // Melee DPS
-            (20u, "Monk", "Melee"), (22u, "Dragoon", "Melee"), (30u, "Ninja", "Melee"), (34u, "Samurai", "Melee"), (39u, "Reaper", "Melee"), (41u, "Viper", "Melee"),
+            (20u, "Monk", "Melee"), (22u, "Dragoon", "Melee"), (30u, "Ninja", "Melee"), (34u, "Samurai", "Melee"), (39u, "Reaper", "Melee"), (41u, "Viper", "Melee"), (43u, "Beastmaster", "Melee"),
             (2u, "Pugilist", "Melee"), (4u, "Lancer", "Melee"), (29u, "Rogue", "Melee"),
             // Ranged Physical DPS
             (23u, "Bard", "Ranged"), (31u, "Machinist", "Ranged"), (38u, "Dancer", "Ranged"),

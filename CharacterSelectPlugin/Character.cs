@@ -135,6 +135,8 @@ namespace CharacterSelectPlugin
         public float CutoutScale { get; set; } = 3.25f;
         public List<CharacterDesign> Designs { get; set; }
         public Vector3 NameplateColor { get; set; } = new Vector3(1.0f, 1.0f, 1.0f);
+        public bool NameplateLightText { get; set; } = false;
+        public Vector3 NameTextColor { get; set; } = Vector3.One; // Name Sync text
         /// <summary>Per-character toggle: when true, the Wardrobe uses this character's
         /// NameplateColor as the accent (rail, hangers, sparkles, streak) instead of
         /// the theme's default gold/custom accent colour.</summary>
@@ -153,6 +155,8 @@ namespace CharacterSelectPlugin
         public Vector3? HonorificColor3 { get; set; } = null;  // Second colour for two-colour gradient
         public int? HonorificGradientSet { get; set; } = null;  // -1 = Two Colour Gradient
         public string? HonorificAnimationStyle { get; set; } = null;
+        public bool HonorificNoColor { get; set; } = false;
+        public bool HonorificNoGlow { get; set; } = false;
         public string MoodlePreset { get; set; } = "";
         public byte IdlePoseIndex { get; set; } = 7;
         public byte SitPoseIndex { get; set; } = 255;
@@ -164,16 +168,6 @@ namespace CharacterSelectPlugin
         /// <summary>Per-character mod option settings. Format: ModDirectory -> GroupName -> SelectedOptionNames</summary>
         public Dictionary<string, Dictionary<string, List<string>>>? ModOptionSettings { get; set; }
 
-        /// <summary>
-        /// Baseline mod options captured at session start for restoration when switching designs.
-        /// Format: ModDirectory -> GroupName -> SelectedOptionNames
-        /// </summary>
-        [JsonIgnore]
-        public Dictionary<string, Dictionary<string, List<string>>>? OriginalCollectionState { get; set; }
-
-        // Mod directories the currently-applied design overrides this session.
-        [JsonIgnore]
-        public HashSet<string>? ActiveDesignModOverrides { get; set; }
         public string? Pronouns { get; set; }
         public string? Gender { get; set; }
         public string? Age { get; set; }

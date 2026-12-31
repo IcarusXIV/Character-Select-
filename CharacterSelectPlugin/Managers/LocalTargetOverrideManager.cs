@@ -7,6 +7,7 @@ namespace CharacterSelectPlugin.Managers
     {
         public string DisplayName { get; init; } = string.Empty;
         public Vector3 NameplateColor { get; init; }
+        public Vector3 NameTextColor { get; init; } = Vector3.One;
     }
 
     public sealed class LocalTargetOverrideManager
@@ -24,6 +25,7 @@ namespace CharacterSelectPlugin.Managers
             {
                 DisplayName = displayName!,
                 NameplateColor = character!.NameplateColor,
+                NameTextColor = character.NameTextColor,
             };
         }
 

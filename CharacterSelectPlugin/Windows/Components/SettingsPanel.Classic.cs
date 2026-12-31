@@ -1805,7 +1805,7 @@ namespace CharacterSelectPlugin.Windows.Components
 
                 plugin.Configuration.Save();
             }
-            DrawTooltip("See other CS+ users' character names instead of their in-game names.\nOnly shows for users who have opted in to share their name.\nThis is independent of self name replacement - you can use one without the other.");
+            DrawTooltip("See other CS+ users' character names instead of their in-game names.\nOnly shows for users who have opted in to share their name.\nThis is independent of self name replacement - you can use one without the other.\nAlso works through your sync service with people you're paired with.");
 
             // Simple glow for others option (only show when shared name replacement is enabled)
             if (plugin.Configuration.EnableSharedNameReplacement)
@@ -3154,6 +3154,47 @@ namespace CharacterSelectPlugin.Windows.Components
             }
             DrawTooltip("Use an in-game file browser instead of the Windows file dialog.\nRecommended for Linux/Wine users or if you prefer not to leave the game window.");
 
+            bool showInGPose = plugin.Configuration.ShowInGPose;
+            if (ImGui.Checkbox("Show CS+ in GPose", ref showInGPose))
+            {
+                plugin.Configuration.ShowInGPose = showInGPose;
+                plugin.Configuration.Save();
+                Plugin.PluginInterface.UiBuilder.DisableGposeUiHide = showInGPose;
+            }
+            DrawTooltip("Keeps CS+ windows on screen while GPose is active, overriding Dalamud's own\n\"hide plugin windows in GPose\" setting.\nHiding the game HUD still hides CS+ along with it.");
+
+            bool snapshotCreatesDesign = plugin.Configuration.SnapshotCreatesGlamourerDesign;
+            if (ImGui.Checkbox("Snapshot creates a Glamourer design", ref snapshotCreatesDesign))
+            {
+                plugin.Configuration.SnapshotCreatesGlamourerDesign = snapshotCreatesDesign;
+                plugin.Configuration.Save();
+            }
+            DrawTooltip("The Design Panel's camera button saves your current look as a new Glamourer design.\nWhen this is off, your look needs to be saved in Glamourer first.");
+
+            bool useCustomizePlus = plugin.Configuration.UseCustomizePlus;
+            if (ImGui.Checkbox("I use Customize+", ref useCustomizePlus))
+            {
+                plugin.Configuration.UseCustomizePlus = useCustomizePlus;
+                plugin.Configuration.Save();
+            }
+            DrawTooltip("Turn this off if you don't use Customize+.\nCS+ hides its fields and stops sending it commands.");
+
+            bool useHonorific = plugin.Configuration.UseHonorific;
+            if (ImGui.Checkbox("I use Honorific", ref useHonorific))
+            {
+                plugin.Configuration.UseHonorific = useHonorific;
+                plugin.Configuration.Save();
+            }
+            DrawTooltip("Turn this off if you don't use Honorific.\nCS+ hides its fields and stops sending it commands.");
+
+            bool useMoodles = plugin.Configuration.UseMoodles;
+            if (ImGui.Checkbox("I use Moodles", ref useMoodles))
+            {
+                plugin.Configuration.UseMoodles = useMoodles;
+                plugin.Configuration.Save();
+            }
+            DrawTooltip("Turn this off if you don't use Moodles.\nCS+ hides its fields and stops sending it commands.");
+
             // Community & Moderation section (merged)
             ImGui.Spacing();
             ImGui.Separator();
@@ -3266,11 +3307,6 @@ namespace CharacterSelectPlugin.Windows.Components
             ImGui.TextWrapped("RP Profile required: Each character needs Pronouns set in their RP Profile for this to apply. Characters without pronouns are skipped and the game's default text is shown unchanged.");
             ImGui.PopStyleColor();
 
-            // They/Them pronoun chat display warning
-            ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.9f, 0.7f, 0.5f, 1f));
-            ImGui.TextWrapped("Note: Users with They/Them pronouns may occasionally see garbled text in chat. Simply switch between chat tabs to refresh the display if this occurs.");
-            ImGui.PopStyleColor();
-
             ImGui.Spacing();
 
             bool enableDialogue = plugin.Configuration.EnableDialogueIntegration;
@@ -3281,26 +3317,16 @@ namespace CharacterSelectPlugin.Windows.Components
                 // Reset all dialogue sub-settings when disabled
                 if (!enableDialogue)
                 {
-                    plugin.Configuration.EnableLuaHookDialogue = false;
                     plugin.Configuration.ReplaceNameInDialogue = false;
                     plugin.Configuration.ReplacePronounsInDialogue = false;
                     plugin.Configuration.ReplaceGenderedTerms = false;
-                    plugin.Configuration.EnableAdvancedTitleReplacement = false;
-                    plugin.Configuration.EnableSmartGrammarInDialogue = false;
-                    plugin.Configuration.EnableRaceReplacement = false;
-                    plugin.Configuration.ShowDialogueReplacementPreview = false; // Off by default
                 }
                 else
                 {
                     // Set good defaults when enabling
-                    plugin.Configuration.EnableLuaHookDialogue = true;
                     plugin.Configuration.ReplaceNameInDialogue = true;
                     plugin.Configuration.ReplacePronounsInDialogue = true;
                     plugin.Configuration.ReplaceGenderedTerms = true;
-                    plugin.Configuration.EnableAdvancedTitleReplacement = true;
-                    plugin.Configuration.EnableSmartGrammarInDialogue = true;
-                    plugin.Configuration.EnableRaceReplacement = true;
-                    plugin.Configuration.ShowDialogueReplacementPreview = false; // Keep off by default
 
                     // Initialize the processor on-demand (deferred from startup for performance)
                     plugin.EnsureDialogueProcessorInitialized();
@@ -3382,6 +3408,16 @@ namespace CharacterSelectPlugin.Windows.Components
                         DrawTooltip("Enter your preferred gender-neutral title (e.g., \"Warrior\", \"Champion\", \"Canadian\")");
                     });
                 }
+
+#if DEV_BUILD
+                bool debugLog = plugin.Configuration.EnableDialogueDebugLog;
+                if (ImGui.Checkbox("Log rewrites to /xllog", ref debugLog))
+                {
+                    plugin.Configuration.EnableDialogueDebugLog = debugLog;
+                    plugin.Configuration.Save();
+                }
+                DrawTooltip("Writes every dialogue line the plugin changes, before and after, to the Dalamud log.");
+#endif
 
                 // Preview with proper styling
                 ImGui.Spacing();

@@ -340,6 +340,18 @@ namespace CharacterSelectPlugin.Windows.Components
                 else plugin.NewCharacterColor = tempColor;
             }, "Affects your character's nameplate under their profile picture in Character Select+.", scale);
 
+            if (plugin.Configuration.EnableNameReplacement || plugin.Configuration.EnableSharedNameReplacement)
+            {
+                Vector3 tempTextColor = IsEditWindowOpen ? editedCharacterNameTextColor : plugin.NewCharacterNameTextColor;
+                DrawClassicFormField("Name Text Color", labelWidth, inputWidth, inputOffset, () =>
+                {
+                    ImGui.ColorEdit3("##NameTextColor", ref tempTextColor);
+
+                    if (IsEditWindowOpen) editedCharacterNameTextColor = tempTextColor;
+                    else plugin.NewCharacterNameTextColor = tempTextColor;
+                }, NameTextColourTip, scale);
+            }
+
             ImGui.Separator();
 
             // Penumbra Collection
@@ -446,16 +458,25 @@ namespace CharacterSelectPlugin.Windows.Components
             }
 
             // Customize+ Profile
-            DrawClassicCustomizeField(labelWidth, inputWidth, inputOffset, scale);
-            ImGui.Separator();
+            if (plugin.Configuration.UseCustomizePlus)
+            {
+                DrawClassicCustomizeField(labelWidth, inputWidth, inputOffset, scale);
+                ImGui.Separator();
+            }
 
             // Honorific Section
-            DrawClassicHonorificSection(labelWidth, inputWidth, inputOffset, scale);
-            ImGui.Separator();
+            if (plugin.Configuration.UseHonorific)
+            {
+                DrawClassicHonorificSection(labelWidth, inputWidth, inputOffset, scale);
+                ImGui.Separator();
+            }
 
             // Moodle Preset
-            DrawClassicMoodleField(labelWidth, inputWidth, inputOffset, scale);
-            ImGui.Separator();
+            if (plugin.Configuration.UseMoodles)
+            {
+                DrawClassicMoodleField(labelWidth, inputWidth, inputOffset, scale);
+                ImGui.Separator();
+            }
 
             // Idle Pose
             DrawClassicIdlePoseField(labelWidth, inputWidth, inputOffset, scale);
@@ -663,7 +684,27 @@ namespace CharacterSelectPlugin.Windows.Components
             // Text colour picker
             ImGui.SameLine();
             ImGui.SetNextItemWidth(40 * scale);
-            changed |= ImGui.ColorEdit3("##HonorificColor", ref tempHonorificColor, ImGuiColorEditFlags.NoInputs);
+            ImGui.BeginDisabled(tempHonorificNoColor);
+            if (ImGui.ColorEdit3("##HonorificColor", ref tempHonorificColor, ImGuiColorEditFlags.NoInputs))
+            {
+                tempHonorificNoColor = false;
+                changed = true;
+            }
+            ImGui.EndDisabled();
+
+            ImGui.SameLine();
+            if (ImGui.SmallButton(tempHonorificNoColor ? "Colour: None##HonorificNoColor" : "No Colour##HonorificNoColor"))
+            {
+                tempHonorificNoColor = !tempHonorificNoColor;
+                if (tempHonorificNoColor)
+                {
+                    tempHonorificGradientSet = null;
+                    tempHonorificAnimationStyle = null;
+                }
+                changed = true;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Leaves the title's text colour to Honorific instead of forcing one.");
 
             // Glow picker with gradient options (Honorific-style)
             ImGui.SameLine();
@@ -1103,6 +1144,7 @@ namespace CharacterSelectPlugin.Windows.Components
                 {
                     tempHonorificGradientSet = null;
                     tempHonorificAnimationStyle = null;
+                    tempHonorificNoGlow = false;
                     modified = true;
                 }
                 ImGui.SameLine();
@@ -1110,9 +1152,21 @@ namespace CharacterSelectPlugin.Windows.Components
                 {
                     tempHonorificGradientSet = null;
                     tempHonorificAnimationStyle = null;
+                    tempHonorificNoGlow = false;
                     modified = true;
                     ImGui.CloseCurrentPopup();
                 }
+                ImGui.SameLine();
+                if (ImGui.SmallButton("No Glow##HonorificNoGlow"))
+                {
+                    tempHonorificGradientSet = null;
+                    tempHonorificAnimationStyle = null;
+                    tempHonorificNoGlow = true;
+                    modified = true;
+                    ImGui.CloseCurrentPopup();
+                }
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Leaves the title's glow to Honorific instead of forcing one.");
 
                 ImGui.Separator();
 
@@ -1146,6 +1200,8 @@ namespace CharacterSelectPlugin.Windows.Components
                                         {
                                             tempHonorificGradientSet = -1;
                                             tempHonorificAnimationStyle = animStyle;
+                                            tempHonorificNoGlow = false;
+                                            tempHonorificNoColor = false;
                                             modified = true;
                                             ImGui.CloseCurrentPopup();  // Close inner combo only
                                         }
@@ -1162,6 +1218,8 @@ namespace CharacterSelectPlugin.Windows.Components
                                             {
                                                 tempHonorificGradientSet = i;
                                                 tempHonorificAnimationStyle = animStyle;
+                                                tempHonorificNoGlow = false;
+                                                tempHonorificNoColor = false;
                                                 modified = true;
                                                 ImGui.CloseCurrentPopup();
                                             }
@@ -1258,7 +1316,9 @@ namespace CharacterSelectPlugin.Windows.Components
             }
             else
             {
-                seString = BuildColoredSeString(tempHonorificTitle, tempHonorificColor, tempHonorificGlow);
+                seString = BuildColoredSeString(tempHonorificTitle,
+                    tempHonorificNoColor ? null : tempHonorificColor,
+                    tempHonorificNoGlow ? null : tempHonorificGlow);
             }
 
             // Render using Dalamud's SeString renderer for smooth text

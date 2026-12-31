@@ -1,6 +1,7 @@
 using Dalamud.Plugin.Services;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Numerics;
 using System.Text;
@@ -20,6 +21,8 @@ namespace CharacterSelectPlugin
         private readonly HttpClient httpClient;
 
         private readonly Dictionary<string, SharedNameEntry?> nameCache = new();
+        // Names from Simple Heels tags, checked before the server's
+        private readonly Dictionary<string, SharedNameEntry?> tagNames = new();
         private readonly object cacheLock = new();
         private readonly HashSet<string> pendingLookups = new();
         private readonly object pendingLock = new();
@@ -44,6 +47,7 @@ namespace CharacterSelectPlugin
         {
             public string CSName { get; set; } = "";
             public Vector3 NameplateColor { get; set; } = Vector3.One;
+            public Vector3 NameTextColor { get; set; } = Vector3.One;
             public DateTime CachedAt { get; set; }
             public bool IsNegativeCache { get; set; } // True if we know there's no profile
         }
@@ -66,6 +70,9 @@ namespace CharacterSelectPlugin
 
             lock (cacheLock)
             {
+                if (GetTagName(physicalCharacterName) != null)
+                    return;
+
                 if (nameCache.TryGetValue(physicalCharacterName, out var entry))
                 {
                     if (entry != null)
@@ -86,6 +93,54 @@ namespace CharacterSelectPlugin
             }
         }
 
+        // Call inside cacheLock
+        private SharedNameEntry? GetTagName(string physicalName) =>
+            tagNames.TryGetValue(physicalName, out var entry) && entry != null && DateTime.Now - entry.CachedAt <= CacheDuration
+                ? entry : null;
+
+        // Returns true when a shown name changed
+        public bool UpdateTagNames(Dictionary<string, SharedNameEntry?> found, HashSet<string> visible)
+        {
+            bool changed = false;
+            lock (cacheLock)
+            {
+                foreach (var (physicalName, entry) in found)
+                {
+                    var old = GetTagName(physicalName);
+                    if (old == null || old.CSName != entry!.CSName || old.NameplateColor != entry.NameplateColor || old.NameTextColor != entry.NameTextColor)
+                        changed = true;
+                    tagNames[physicalName] = entry;
+                }
+
+                foreach (var physicalName in tagNames.Keys.Where(n => !found.ContainsKey(n)).ToList())
+                {
+                    if (visible.Contains(physicalName))
+                    {
+                        // Tag was taken away, so the server's saved name is out of date too
+                        nameCache[physicalName] = new SharedNameEntry { CachedAt = DateTime.Now, IsNegativeCache = true };
+                    }
+                    else if (GetTagName(physicalName) != null)
+                    {
+                        continue; // out of range, kept like a server name
+                    }
+
+                    tagNames.Remove(physicalName);
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        public bool ClearTagNames()
+        {
+            lock (cacheLock)
+            {
+                bool any = tagNames.Count > 0;
+                tagNames.Clear();
+                return any;
+            }
+        }
+
         /// <summary>Gets a cached CS+ name. Returns null if not found or user is blocked.</summary>
         public SharedNameEntry? GetCachedName(string physicalCharacterName)
         {
@@ -97,6 +152,9 @@ namespace CharacterSelectPlugin
 
             lock (cacheLock)
             {
+                if (GetTagName(physicalCharacterName) is { } tagEntry)
+                    return tagEntry;
+
                 if (nameCache.TryGetValue(physicalCharacterName, out var entry))
                 {
                     if (entry == null)
@@ -127,7 +185,7 @@ namespace CharacterSelectPlugin
 
             lock (cacheLock)
             {
-                foreach (var kvp in nameCache)
+                foreach (var kvp in tagNames.Concat(nameCache))
                 {
                     var atIndex = kvp.Key.IndexOf('@');
                     if (atIndex <= 0)
@@ -163,7 +221,7 @@ namespace CharacterSelectPlugin
 
             lock (cacheLock)
             {
-                foreach (var kvp in nameCache)
+                foreach (var kvp in tagNames.Concat(nameCache))
                 {
                     var atIndex = kvp.Key.IndexOf('@');
                     if (atIndex <= 0)
@@ -359,6 +417,7 @@ namespace CharacterSelectPlugin
             lock (cacheLock)
             {
                 nameCache.Clear();
+                tagNames.Clear();
             }
 
             lock (pendingLock)

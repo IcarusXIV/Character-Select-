@@ -81,6 +81,10 @@ namespace CharacterSelectPlugin.Windows.Components
         private string editedCharacterHonorificSuffix = "Suffix";
         private Vector3 editedCharacterHonorificColor = new Vector3(1.0f, 1.0f, 1.0f);
         private Vector3 editedCharacterHonorificGlow = new Vector3(1.0f, 1.0f, 1.0f);
+        private bool editedCharacterHonorificNoColor = false;
+        private bool editedCharacterNameplateLightText = false;
+        private Vector3 editedCharacterNameTextColor = Vector3.One;
+        private bool editedCharacterHonorificNoGlow = false;
         private Vector3? editedCharacterHonorificColor3 = null;  // Second colour for two-colour gradient
         private int? editedCharacterHonorificGradientSet = null;
         private string? editedCharacterHonorificAnimationStyle = null;
@@ -91,6 +95,8 @@ namespace CharacterSelectPlugin.Windows.Components
         private string tempHonorificSuffix = "Suffix";
         private Vector3 tempHonorificColor = new Vector3(1.0f, 1.0f, 1.0f);
         private Vector3 tempHonorificGlow = new Vector3(1.0f, 1.0f, 1.0f);
+        private bool tempHonorificNoColor = false;
+        private bool tempHonorificNoGlow = false;
         private Vector3 tempHonorificColor3 = new Vector3(0.5f, 0.5f, 1.0f);  // Default light blue for contrast
         private int? tempHonorificGradientSet = null;
         private string? tempHonorificAnimationStyle = null;
@@ -167,6 +173,9 @@ namespace CharacterSelectPlugin.Windows.Components
 
         public void Draw()
         {
+            if (IsEditWindowOpen && selectedCharacterIndex >= 0 && selectedCharacterIndex < plugin.Characters.Count)
+                plugin.NameColourPreview = (plugin.Characters[selectedCharacterIndex], editedCharacterColor, editedCharacterNameTextColor, Environment.TickCount64);
+
             if (Plugin.UseClassicLayout) { DrawClassicLayout(); return; }
             if (!plugin.IsAddCharacterWindowOpen && !IsEditWindowOpen)
             {
@@ -271,8 +280,7 @@ namespace CharacterSelectPlugin.Windows.Components
             {
                 var ch = plugin.Characters[selectedCharacterIndex];
                 headerTitle = (ch.Name ?? "").ToUpperInvariant();
-                if (ch.NameplateColor.LengthSquared() > 0.001f)
-                    npCol = new Vector4(ch.NameplateColor.X, ch.NameplateColor.Y, ch.NameplateColor.Z, 1f);
+                npCol = new Vector4(ch.NameplateColor.X, ch.NameplateColor.Y, ch.NameplateColor.Z, 1f);
             }
 
             var dl = ImGui.GetWindowDrawList();
@@ -495,16 +503,29 @@ namespace CharacterSelectPlugin.Windows.Components
             }
             DrawFieldRow(scale, idCols.ToArray());
 
-            // Row 2: Tags + Nameplate Colour
-            DrawFieldRow(scale,
-                Col(2f, "Character Tags", false,
-                    "You can assign multiple tags by separating them with commas.\nExamples: Casual, Favourites, Seasonal",
-                    w => DrawCharacterTagsInput(w)),
-                Col(1f, "Nameplate Colour", false,
-                    "Affects your character's nameplate under their profile picture.",
-                    w => DrawNameplateColourInput(scale)));
+            // Row 2: Tags + Nameplate Colour (+ Name Text Colour on its own row with Name Sync)
+            var tagsCol = Col(2f, "Character Tags", false,
+                "You can assign multiple tags by separating them with commas.\nExamples: Casual, Favourites, Seasonal",
+                w => DrawCharacterTagsInput(w));
+            var nameplateCol = Col(1f, "Nameplate Colour", false,
+                "Affects your character's nameplate under their profile picture.",
+                w => DrawNameplateColourInput(scale));
+
+            if (plugin.Configuration.EnableNameReplacement || plugin.Configuration.EnableSharedNameReplacement)
+            {
+                DrawFieldRow(scale, tagsCol);
+                DrawFieldRow(scale, nameplateCol,
+                    Col(1f, "Name Text Colour", false,
+                        NameTextColourTip,
+                        w => DrawNameTextColourInput(scale)));
+            }
+            else
+            {
+                DrawFieldRow(scale, tagsCol, nameplateCol);
+            }
 
             DrawAccentFollowsToggle(scale);
+            DrawNameplateLightTextToggle(scale);
 
             if (plugin.Configuration.AllowOthersToSeeMyCSName)
                 DrawExcludeFromNameSyncToggle(scale);
@@ -534,22 +555,31 @@ namespace CharacterSelectPlugin.Windows.Components
                     "Enter the name of a Glamourer Automation for this character.\nMust match the automation name EXACTLY as shown in Glamourer.\nDesign-level automations override this if both are set.",
                     w => DrawAutomationInput(w)));
             }
-            integCols.Add(Col(1f, "Customize+ Profile", false,
-                "Select the Customize+ profile for this character. Right-click to clear.",
-                w => DrawCustomizeInput(w)));
+            if (plugin.Configuration.UseCustomizePlus)
+            {
+                integCols.Add(Col(1f, "Customize+ Profile", false,
+                    "Select the Customize+ profile for this character. Right-click to clear.",
+                    w => DrawCustomizeInput(w)));
+            }
             DrawFieldRow(scale, integCols.ToArray());
 
             // ─── III · HONORIFIC ───
-            Section("Honorific");
-            DrawHonorificSection(labelWidth, inputWidth, inputOffset, scale);
+            if (plugin.Configuration.UseHonorific)
+            {
+                Section("Honorific");
+                DrawHonorificSection(labelWidth, inputWidth, inputOffset, scale);
+            }
 
             // ─── IV · ENHANCEMENTS ───
             Section("Enhancements");
 
             var enhCols = new List<FieldCol>();
-            enhCols.Add(Col(1f, "Moodle Preset", false,
-                "Select the Moodle preset for this character. Right-click to clear.",
-                w => DrawMoodleInput(w)));
+            if (plugin.Configuration.UseMoodles)
+            {
+                enhCols.Add(Col(1f, "Moodle Preset", false,
+                    "Select the Moodle preset for this character. Right-click to clear.",
+                    w => DrawMoodleInput(w)));
+            }
             enhCols.Add(Col(1f, "Idle Pose", false,
                 "Sets your character's idle pose (0-6).\nChoose 'None' if you don't want Character Select+ to change your idle.",
                 w => DrawIdlePoseInput(w)));
@@ -671,6 +701,26 @@ namespace CharacterSelectPlugin.Windows.Components
             }
             if (ImGui.IsItemHovered())
                 CharacterSelectPlugin.Windows.Styles.Boutique.Tooltip("Checked: applying this character turns 'Match active character's colours' on, tinting the UI with their nameplate colour.\nUnchecked: applying turns it off and the UI uses your plain theme.");
+        }
+
+        private void DrawNameplateLightTextToggle(float scale)
+        {
+            bool tempLight = IsEditWindowOpen ? editedCharacterNameplateLightText : plugin.NewCharacterNameplateLightText;
+            ImFontPtr labelF, descF;
+            using (Plugin.Instance?.OutfitMed13?.Push()) { labelF = ImGui.GetFont(); }
+            using (Plugin.Instance?.OutfitMed13?.Push()) { descF  = ImGui.GetFont(); }
+            ImGui.SetCursorPosX(_formIndent);
+            if (Boutique.DrawBoutiqueCheckbox(
+                "nameplate_light_text", ref tempLight,
+                "Light Text on Nameplate Colour",
+                "White text on Quick Switch when using darker colours",
+                scale, labelF, descF))
+            {
+                if (IsEditWindowOpen) editedCharacterNameplateLightText = tempLight;
+                else plugin.NewCharacterNameplateLightText = tempLight;
+            }
+            if (ImGui.IsItemHovered())
+                CharacterSelectPlugin.Windows.Styles.Boutique.Tooltip("Checked: Quick Switch's Apply button and dropdown accents, and the Applied text on this Character's card, will use white instead of black or the nameplate colour.");
         }
 
         private void DrawGlitchNameEffectToggle(float scale)
@@ -798,9 +848,31 @@ namespace CharacterSelectPlugin.Windows.Components
                 $"#{(int)(tempColor.X * 255):X2}{(int)(tempColor.Y * 255):X2}{(int)(tempColor.Z * 255):X2}");
         }
 
-        // Centers a small hex/label text vertically against the 28*scale boutique
-        // swatch on the same line. Replaces AlignTextToFramePadding which only
-        // aligns to FramePadding.y, not against the chamfered 28×28 swatch.
+        private const string NameTextColourTip =
+            "The colour of your name's text with Name Sync.";
+
+        private void DrawNameTextColourInput(float scale)
+        {
+            Vector3 tempColor = IsEditWindowOpen ? editedCharacterNameTextColor : plugin.NewCharacterNameTextColor;
+            if (Boutique.DrawBoutiqueColorSwatch("NameTextColor", ref tempColor, scale))
+            {
+                if (IsEditWindowOpen) editedCharacterNameTextColor = tempColor;
+                else plugin.NewCharacterNameTextColor = tempColor;
+            }
+            DrawSwatchHexAfter(scale, HonorificHex(tempColor));
+        }
+
+        private static string HonorificHex(Vector3 v)
+            => $"#{(int)(v.X * 255):X2}{(int)(v.Y * 255):X2}{(int)(v.Z * 255):X2}";
+
+        private static string HonorificColourArgs(bool noColor, bool noGlow, Vector3 color, Vector3 glow)
+        {
+            if (noColor && noGlow) return "#NoColour";
+            if (noColor) return $"#NoColour | {HonorificHex(glow)}";
+            if (noGlow) return HonorificHex(color);
+            return $"{HonorificHex(color)} | {HonorificHex(glow)}";
+        }
+
         private void DrawSwatchHexAfter(float scale, string label)
         {
             ImGui.SameLine(0f, 8f * scale);
@@ -1458,17 +1530,22 @@ namespace CharacterSelectPlugin.Windows.Components
                         }
                     }));
 
-            // Row 2: 3-col grid \u2014 Colour 1 (text) | Colour 2 (glow + gradient picker) | Animation
-            DrawFieldRow(scale,
+            var colourCols = new List<FieldCol>
+            {
                 Col(1f, "Colour 1", false,
                     "Text colour of the honorific title.",
                     w => DrawHonorificTextColourSwatch(scale)),
                 Col(1f, "Colour 2", false,
                     "Glow colour. Click to choose a gradient preset (Honorific-style) and animation style.",
                     w => DrawHonorificGlowSwatch(scale)),
-                Col(1f, "Animation", false,
-                    "Animation style for gradient glows (Wave / Pulse / Static). Solid when no gradient is selected.",
+            };
+            if (tempHonorificGradientSet.HasValue)
+            {
+                colourCols.Add(Col(1f, "Animation", false,
+                    "Animation style for the chosen gradient (Wave / Pulse / Static).",
                     w => DrawHonorificAnimationCombo(w, scale)));
+            }
+            DrawFieldRow(scale, colourCols.ToArray());
 
             // Preview chip below (only when the title has content)
             if (!string.IsNullOrWhiteSpace(tempHonorificTitle))
@@ -1498,10 +1575,28 @@ namespace CharacterSelectPlugin.Windows.Components
         // Text colour: solid swatch + hex.
         private void DrawHonorificTextColourSwatch(float scale)
         {
-            if (Boutique.DrawBoutiqueColorSwatch("HonorificColor", ref tempHonorificColor, scale))
+            bool picked = Boutique.DrawBoutiqueColorSwatch("HonorificColor", ref tempHonorificColor, scale, () =>
+            {
+                ImGui.Separator();
+                if (ImGui.Button("No Colour##HonorificNoColor", new Vector2(ImGui.GetContentRegionAvail().X, 0)))
+                {
+                    tempHonorificNoColor = true;
+                    tempHonorificGradientSet = null;
+                    tempHonorificAnimationStyle = null;
+                    HonorificFieldChanged();
+                    ImGui.CloseCurrentPopup();
+                }
+                if (ImGui.IsItemHovered())
+                    Boutique.Tooltip("Leaves the title's text colour to Honorific instead of forcing one.");
+            });
+
+            if (picked)
+            {
+                tempHonorificNoColor = false;
                 HonorificFieldChanged();
-            DrawSwatchHexAfter(scale,
-                $"#{(int)(tempHonorificColor.X * 255):X2}{(int)(tempHonorificColor.Y * 255):X2}{(int)(tempHonorificColor.Z * 255):X2}");
+            }
+
+            DrawSwatchHexAfter(scale, tempHonorificNoColor ? "NONE" : HonorificHex(tempHonorificColor));
         }
 
         // Glow / gradient swatch \u2014 opens the gradient picker popup. Animated when
@@ -1572,35 +1667,28 @@ namespace CharacterSelectPlugin.Windows.Components
             DrawHonorificGlowPickerPopup(scale);
 
             // Hex display: solid hex when no gradient; mode label when gradient.
-            string hexLabel = tempHonorificGradientSet.HasValue
-                ? (tempHonorificGradientSet.Value == -1 ? "TWO-COLOUR" : "GRADIENT")
-                : $"#{(int)(tempHonorificGlow.X * 255):X2}{(int)(tempHonorificGlow.Y * 255):X2}{(int)(tempHonorificGlow.Z * 255):X2}";
+            string hexLabel = tempHonorificNoGlow
+                ? "NONE"
+                : tempHonorificGradientSet.HasValue
+                    ? (tempHonorificGradientSet.Value == -1 ? "TWO-COLOUR" : "GRADIENT")
+                    : HonorificHex(tempHonorificGlow);
             DrawSwatchHexAfter(scale, hexLabel);
         }
 
         // Animation style combo. Solid (read-only) if no gradient is active.
         private void DrawHonorificAnimationCombo(float width, float scale)
         {
-            bool gradientActive = tempHonorificGradientSet.HasValue;
-            string current = gradientActive
-                ? (tempHonorificAnimationStyle ?? "Wave")
-                : "Solid";
+            if (!tempHonorificGradientSet.HasValue)
+                return;
 
-            var options = gradientActive
-                ? new[] { "Wave", "Pulse", "Static" }
-                : new[] { "Solid" };
-
-            if (!gradientActive) ImGui.BeginDisabled();
-            if (AutocompleteCombo.Draw("##HonorificAnimation", ref current, options, width,
+            string current = tempHonorificAnimationStyle ?? "Wave";
+            if (AutocompleteCombo.Draw("##HonorificAnimation", ref current,
+                new[] { "Wave", "Pulse", "Static" }, width,
                 placeholder: "Wave", allowCustomInput: false))
             {
-                if (gradientActive)
-                {
-                    tempHonorificAnimationStyle = current;
-                    HonorificFieldChanged();
-                }
+                tempHonorificAnimationStyle = current;
+                HonorificFieldChanged();
             }
-            if (!gradientActive) ImGui.EndDisabled();
         }
 
         // Honorific preview: same crisp rendering as the legacy DrawHonorificPreview
@@ -1673,7 +1761,9 @@ namespace CharacterSelectPlugin.Windows.Components
             }
             else
             {
-                seString = BuildColoredSeString(tempHonorificTitle, tempHonorificColor, tempHonorificGlow);
+                seString = BuildColoredSeString(tempHonorificTitle,
+                    tempHonorificNoColor ? null : tempHonorificColor,
+                    tempHonorificNoGlow ? null : tempHonorificGlow);
             }
 
             ImGuiHelpers.SeStringWrapped(seString.Encode(), new SeStringDrawParams
@@ -1704,6 +1794,7 @@ namespace CharacterSelectPlugin.Windows.Components
             {
                 tempHonorificGradientSet = null;
                 tempHonorificAnimationStyle = null;
+                tempHonorificNoGlow = false;
                 HonorificFieldChanged();
             }
             ImGui.SameLine();
@@ -1711,9 +1802,22 @@ namespace CharacterSelectPlugin.Windows.Components
             {
                 tempHonorificGradientSet = null;
                 tempHonorificAnimationStyle = null;
+                tempHonorificNoGlow = false;
                 HonorificFieldChanged();
                 ImGui.CloseCurrentPopup();
             }
+
+            ImGui.SameLine();
+            if (ImGui.SmallButton("No Glow##HonorificNoGlow"))
+            {
+                tempHonorificGradientSet = null;
+                tempHonorificAnimationStyle = null;
+                tempHonorificNoGlow = true;
+                HonorificFieldChanged();
+                ImGui.CloseCurrentPopup();
+            }
+            if (ImGui.IsItemHovered())
+                Boutique.Tooltip("Leaves the title's glow to Honorific instead of forcing one.");
 
             ImGui.Separator();
 
@@ -1744,6 +1848,8 @@ namespace CharacterSelectPlugin.Windows.Components
                                     {
                                         tempHonorificGradientSet = -1;
                                         tempHonorificAnimationStyle = animStyle;
+                                        tempHonorificNoGlow = false;
+                                        tempHonorificNoColor = false;
                                         HonorificFieldChanged();
                                         ImGui.CloseCurrentPopup();
                                     }
@@ -1761,6 +1867,8 @@ namespace CharacterSelectPlugin.Windows.Components
                                         {
                                             tempHonorificGradientSet = i;
                                             tempHonorificAnimationStyle = animStyle;
+                                            tempHonorificNoGlow = false;
+                                            tempHonorificNoColor = false;
                                             HonorificFieldChanged();
                                             ImGui.CloseCurrentPopup();
                                         }
@@ -2901,12 +3009,11 @@ namespace CharacterSelectPlugin.Windows.Components
                 var c = tempHonorificColor;
                 var g = tempHonorificGlow;
                 var c3 = tempHonorificColor3;
-                string colorHex = $"#{(int)(c.X * 255):X2}{(int)(c.Y * 255):X2}{(int)(c.Z * 255):X2}";
-                string glowHex = $"#{(int)(g.X * 255):X2}{(int)(g.Y * 255):X2}{(int)(g.Z * 255):X2}";
-                string color3Hex = $"#{(int)(c3.X * 255):X2}{(int)(c3.Y * 255):X2}{(int)(c3.Z * 255):X2}";
+                string colourArgs = HonorificColourArgs(tempHonorificNoColor, tempHonorificNoGlow, c, g);
+                string color3Hex = HonorificHex(c3);
 
                 string gradientPart = "";
-                if (tempHonorificGradientSet.HasValue && !string.IsNullOrEmpty(tempHonorificAnimationStyle))
+                if (tempHonorificGradientSet.HasValue && !string.IsNullOrEmpty(tempHonorificAnimationStyle) && !tempHonorificNoColor)
                 {
                     if (tempHonorificGradientSet.Value == -1)
                     {
@@ -2919,7 +3026,7 @@ namespace CharacterSelectPlugin.Windows.Components
                     }
                 }
 
-                string setLine = $"/honorific force set {tempHonorificTitle} | {tempHonorificPrefix} | {colorHex} | {glowHex}{gradientPart} | silent";
+                string setLine = $"/honorific force set {tempHonorificTitle} | {tempHonorificPrefix} | {colourArgs}{gradientPart} | silent";
 
                 var setIdx = lines.FindIndex(l =>
                     l.TrimStart().StartsWith("/honorific force set", StringComparison.OrdinalIgnoreCase));
@@ -3017,6 +3124,8 @@ namespace CharacterSelectPlugin.Windows.Components
                 editedCharacterHonorificSuffix = tempHonorificSuffix;
                 editedCharacterHonorificColor = tempHonorificColor;
                 editedCharacterHonorificGlow = tempHonorificGlow;
+                editedCharacterHonorificNoColor = tempHonorificNoColor;
+                editedCharacterHonorificNoGlow = tempHonorificNoGlow;
                 editedCharacterHonorificColor3 = tempHonorificGradientSet == -1 ? tempHonorificColor3 : null;
                 editedCharacterHonorificGradientSet = tempHonorificGradientSet;
                 editedCharacterHonorificAnimationStyle = tempHonorificAnimationStyle;
@@ -3028,6 +3137,8 @@ namespace CharacterSelectPlugin.Windows.Components
                 plugin.NewCharacterHonorificSuffix = tempHonorificSuffix;
                 plugin.NewCharacterHonorificColor = tempHonorificColor;
                 plugin.NewCharacterHonorificGlow = tempHonorificGlow;
+                plugin.NewCharacterHonorificNoColor = tempHonorificNoColor;
+                plugin.NewCharacterHonorificNoGlow = tempHonorificNoGlow;
                 plugin.NewCharacterHonorificColor3 = tempHonorificGradientSet == -1 ? tempHonorificColor3 : null;
                 plugin.NewCharacterHonorificGradientSet = tempHonorificGradientSet;
                 plugin.NewCharacterHonorificAnimationStyle = tempHonorificAnimationStyle;
@@ -3037,20 +3148,17 @@ namespace CharacterSelectPlugin.Windows.Components
         /// <summary>
         /// Builds an SeString with solid color and glow effect
         /// </summary>
-        private SeString BuildColoredSeString(string text, Vector3 color, Vector3 glow)
+        private SeString BuildColoredSeString(string text, Vector3? color, Vector3? glow)
         {
             var builder = new SeStringBuilder();
 
-            // Add text color
-            builder.PushColorRgba(new Vector4(color, 1f));
-
-            // Add edge/glow color
-            builder.PushEdgeColorRgba(new Vector4(glow, 1f));
+            if (color.HasValue) builder.PushColorRgba(new Vector4(color.Value, 1f));
+            if (glow.HasValue) builder.PushEdgeColorRgba(new Vector4(glow.Value, 1f));
 
             builder.Append(text);
 
-            builder.PopEdgeColor();
-            builder.PopColor();
+            if (glow.HasValue) builder.PopEdgeColor();
+            if (color.HasValue) builder.PopColor();
 
             return SeString.Parse(builder.GetViewAsSpan());
         }
@@ -3300,14 +3408,15 @@ namespace CharacterSelectPlugin.Windows.Components
             macro += "/honorific force clear | silent\n";
             if (!string.IsNullOrWhiteSpace(honorificTitle))
             {
-                string colorHex = $"#{(int)(honorificColor.X * 255):X2}{(int)(honorificColor.Y * 255):X2}{(int)(honorificColor.Z * 255):X2}";
-                string glowHex = $"#{(int)(honorificGlow.X * 255):X2}{(int)(honorificGlow.Y * 255):X2}{(int)(honorificGlow.Z * 255):X2}";
+                bool noColor = IsEditWindowOpen ? editedCharacterHonorificNoColor : plugin.NewCharacterHonorificNoColor;
+                bool noGlow = IsEditWindowOpen ? editedCharacterHonorificNoGlow : plugin.NewCharacterHonorificNoGlow;
+                string colourArgs = HonorificColourArgs(noColor, noGlow, honorificColor, honorificGlow);
                 int? gradientSet = IsEditWindowOpen ? editedCharacterHonorificGradientSet : plugin.NewCharacterHonorificGradientSet;
                 string? animStyle = IsEditWindowOpen ? editedCharacterHonorificAnimationStyle : plugin.NewCharacterHonorificAnimationStyle;
                 Vector3? color3 = IsEditWindowOpen ? editedCharacterHonorificColor3 : plugin.NewCharacterHonorificColor3;
 
                 string gradientPart = "";
-                if (gradientSet.HasValue && !string.IsNullOrEmpty(animStyle))
+                if (gradientSet.HasValue && !string.IsNullOrEmpty(animStyle) && !noColor)
                 {
                     if (gradientSet.Value == -1 && color3.HasValue)
                     {
@@ -3321,7 +3430,7 @@ namespace CharacterSelectPlugin.Windows.Components
                     }
                 }
 
-                macro += $"/honorific force set {honorificTitle} | {honorificPrefix} | {colorHex} | {glowHex}{gradientPart} | silent\n";
+                macro += $"/honorific force set {honorificTitle} | {honorificPrefix} | {colourArgs}{gradientPart} | silent\n";
             }
 
             macro += "/moodle remove self preset all\n";
@@ -3380,11 +3489,12 @@ namespace CharacterSelectPlugin.Windows.Components
             sb.AppendLine("/honorific force clear | silent");
             if (!string.IsNullOrWhiteSpace(honorTitle))
             {
-                var colorHex = $"#{(int)(honorColor.X * 255):X2}{(int)(honorColor.Y * 255):X2}{(int)(honorColor.Z * 255):X2}";
-                var glowHex = $"#{(int)(honorGlow.X * 255):X2}{(int)(honorGlow.Y * 255):X2}{(int)(honorGlow.Z * 255):X2}";
+                bool honorNoColor = IsEditWindowOpen ? editedCharacterHonorificNoColor : plugin.NewCharacterHonorificNoColor;
+                bool honorNoGlow = IsEditWindowOpen ? editedCharacterHonorificNoGlow : plugin.NewCharacterHonorificNoGlow;
+                var colourArgs = HonorificColourArgs(honorNoColor, honorNoGlow, honorColor, honorGlow);
 
                 string gradientPart = "";
-                if (honorGradientSet.HasValue && !string.IsNullOrEmpty(honorAnimStyle))
+                if (honorGradientSet.HasValue && !string.IsNullOrEmpty(honorAnimStyle) && !honorNoColor)
                 {
                     if (honorGradientSet.Value == -1 && honorColor3.HasValue)
                     {
@@ -3398,7 +3508,7 @@ namespace CharacterSelectPlugin.Windows.Components
                     }
                 }
 
-                sb.AppendLine($"/honorific force set {honorTitle} | {honorPref} | {colorHex} | {glowHex}{gradientPart} | silent");
+                sb.AppendLine($"/honorific force set {honorTitle} | {honorPref} | {colourArgs}{gradientPart} | silent");
             }
 
             sb.AppendLine("/moodle remove self preset all");
@@ -3449,6 +3559,8 @@ namespace CharacterSelectPlugin.Windows.Components
             plugin.NewCharacterExcludeFromNameSync = false;
             plugin.NewCharacterAccentFollows = false;
             plugin.NewCharacterUseGlitchNameEffect = false;
+            plugin.NewCharacterNameplateLightText = false;
+            plugin.NewCharacterNameTextColor = Vector3.One;
             plugin.NewCharacterColor = new Vector3(1.0f, 1.0f, 1.0f);
             plugin.NewPenumbraCollection = "";
             plugin.NewGlamourerDesign = "";
@@ -3476,6 +3588,8 @@ namespace CharacterSelectPlugin.Windows.Components
             tempHonorificSuffix = "Suffix";
             tempHonorificColor = new Vector3(1.0f, 1.0f, 1.0f);
             tempHonorificGlow = new Vector3(1.0f, 1.0f, 1.0f);
+            tempHonorificNoColor = false;
+            tempHonorificNoGlow = false;
             tempHonorificColor3 = new Vector3(0.5f, 0.5f, 1.0f);
             tempHonorificGradientSet = null;
             tempHonorificAnimationStyle = null;
@@ -3515,6 +3629,10 @@ namespace CharacterSelectPlugin.Windows.Components
             editedCharacterHonorificSuffix = "Suffix";
             editedCharacterHonorificColor = new Vector3(1.0f, 1.0f, 1.0f);
             editedCharacterHonorificGlow = new Vector3(1.0f, 1.0f, 1.0f);
+            editedCharacterHonorificNoColor = false;
+            editedCharacterHonorificNoGlow = false;
+            editedCharacterNameplateLightText = false;
+            editedCharacterNameTextColor = Vector3.One;
             editedCharacterHonorificColor3 = null;
             editedCharacterHonorificGradientSet = null;
             editedCharacterHonorificAnimationStyle = null;
@@ -3577,12 +3695,16 @@ namespace CharacterSelectPlugin.Windows.Components
             character.GlamourerDesign = editedCharacterGlamourer;
             character.CustomizeProfile = editedCharacterCustomize;
             character.NameplateColor = editedCharacterColor;
+            character.NameplateLightText = editedCharacterNameplateLightText;
+            character.NameTextColor = editedCharacterNameTextColor;
             character.CharacterAutomation = editedCharacterAutomation;
             character.HonorificTitle = editedCharacterHonorificTitle;
             character.HonorificPrefix = editedCharacterHonorificPrefix;
             character.HonorificSuffix = editedCharacterHonorificSuffix;
             character.HonorificColor = editedCharacterHonorificColor;
             character.HonorificGlow = editedCharacterHonorificGlow;
+            character.HonorificNoColor = editedCharacterHonorificNoColor;
+            character.HonorificNoGlow = editedCharacterHonorificNoGlow;
             character.HonorificColor3 = editedCharacterHonorificColor3;
             character.HonorificGradientSet = editedCharacterHonorificGradientSet;
             character.HonorificAnimationStyle = editedCharacterHonorificAnimationStyle;
@@ -3666,24 +3788,23 @@ namespace CharacterSelectPlugin.Windows.Components
                 character.CutoutBackdropPath = null;
             }
 
-            // Note: SecretModState is handled directly in the SecretModeModWindow callback
-            // and doesn't need to be copied here since it's already persisted to the character object
+            // SecretModState persists via the mod window
 
-            // Achievement hooks for feature discovery
+            // achievement hooks
             if (!string.IsNullOrWhiteSpace(character.Alias)) plugin.AchievementTracker?.OnAliasSet();
             if (!string.IsNullOrEmpty(editedCharacterImagePath)) plugin.AchievementTracker?.OnProfileImageSet();
             if (character.IdlePoseIndex < 7) plugin.AchievementTracker?.OnPoseSet();
             if (isAdvancedModeCharacter) plugin.AchievementTracker?.OnAdvancedModeUsed();
             if (!string.IsNullOrWhiteSpace(character.RPProfile?.Pronouns)) plugin.AchievementTracker?.OnPronounsSet();
-            if (editedCharacterColor != default) plugin.AchievementTracker?.OnNameplateColorSet();
+            if (editedCharacterColor != new Vector3(1f, 1f, 1f)) plugin.AchievementTracker?.OnNameplateColorSet();
             if (character.Tags?.Count > 0) plugin.AchievementTracker?.OnTagsUsed();
             if (!string.IsNullOrWhiteSpace(editedCharacterAutomation)) plugin.AchievementTracker?.OnGlamourerAutomationSet();
 
-            // New integration achievements
+            // integration achievements
             if (!string.IsNullOrWhiteSpace(character.HonorificTitle)) plugin.AchievementTracker?.OnHonorificTitleSet();
             if (!string.IsNullOrWhiteSpace(character.CustomizeProfile)) plugin.AchievementTracker?.OnCustomizePlusSet();
             if (character.HonorificGradientSet == -1) plugin.AchievementTracker?.OnTwoColourGradientSet();
-            // Triple integration: all three plugin fields set on this character
+            // all three integrations set
             if (!string.IsNullOrWhiteSpace(character.GlamourerDesign)
                 && !string.IsNullOrWhiteSpace(character.CustomizeProfile)
                 && !string.IsNullOrWhiteSpace(character.HonorificTitle))
@@ -3803,6 +3924,8 @@ namespace CharacterSelectPlugin.Windows.Components
             editedCharacterGlamourer = character.GlamourerDesign;
             editedCharacterCustomize = character.CustomizeProfile ?? "";
             editedCharacterColor = character.NameplateColor;
+            editedCharacterNameplateLightText = character.NameplateLightText;
+            editedCharacterNameTextColor = character.NameTextColor;
 
             editedCharacterMacros = character.Macros;
 
@@ -3833,6 +3956,8 @@ namespace CharacterSelectPlugin.Windows.Components
             editedCharacterHonorificSuffix = character.HonorificSuffix ?? "Suffix";
             editedCharacterHonorificColor = character.HonorificColor;
             editedCharacterHonorificGlow = character.HonorificGlow;
+            editedCharacterHonorificNoColor = character.HonorificNoColor;
+            editedCharacterHonorificNoGlow = character.HonorificNoGlow;
             editedCharacterHonorificColor3 = character.HonorificColor3;
             editedCharacterHonorificGradientSet = character.HonorificGradientSet;
             editedCharacterHonorificAnimationStyle = character.HonorificAnimationStyle;
@@ -3852,6 +3977,8 @@ namespace CharacterSelectPlugin.Windows.Components
             tempHonorificSuffix = editedCharacterHonorificSuffix;
             tempHonorificColor = editedCharacterHonorificColor;
             tempHonorificGlow = editedCharacterHonorificGlow;
+            tempHonorificNoColor = editedCharacterHonorificNoColor;
+            tempHonorificNoGlow = editedCharacterHonorificNoGlow;
             tempHonorificColor3 = editedCharacterHonorificColor3 ?? new Vector3(0.5f, 0.5f, 1.0f);
             tempHonorificGradientSet = editedCharacterHonorificGradientSet;
             tempHonorificAnimationStyle = editedCharacterHonorificAnimationStyle;

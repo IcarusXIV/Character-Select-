@@ -259,7 +259,9 @@ namespace CharacterSelectPlugin.Windows
             // Divider hairline beneath the header, NP-tinted, mostly solid
             // with a gentle fade only at the outer edges.
             DrawDividerHairlineLocal(dl, winMin.X, winMin.Y + 19f * scale, winMax.X,
-                new Vector4(np.X, np.Y, np.Z, 0.32f));
+                selectedChar?.NameplateLightText == true
+                    ? new Vector4(0.88f, 0.89f, 0.92f, 0.32f)
+                    : new Vector4(np.X, np.Y, np.Z, 0.32f));
         }
 
         // Vanilla ImGui dropdowns + Apply button styled with an NP-tinted
@@ -274,6 +276,10 @@ namespace CharacterSelectPlugin.Windows
             float winMinY = winMin.Y;
             float winMaxX = winMax.X;
             float winMaxY = winMax.Y;
+            // light ink swaps the NP accents for near-white
+            Vector4 ink = selectedCharacter?.NameplateLightText == true
+                ? new Vector4(0.88f, 0.89f, 0.92f, 1f)
+                : np;
             // Dropdowns stay neutral dark, only the chevron inside picks up
             // the NP colour, and the box around it does not.
             var frameBg = new Vector4(0.04f, 0.05f, 0.07f, 0.85f);
@@ -291,9 +297,9 @@ namespace CharacterSelectPlugin.Windows
 
             // Selected combo row: NP-tinted (selection still reads as the active
             // item). Hover/active lift neutrally, no yellow flash.
-            Vector4 headerSel = new Vector4(np.X, np.Y, np.Z, 0.28f);
+            Vector4 headerSel = new Vector4(ink.X, ink.Y, ink.Z, 0.28f);
             Vector4 headerHov = new Vector4(0.10f, 0.11f, 0.14f, 0.92f);
-            Vector4 headerActC = new Vector4(np.X, np.Y, np.Z, 0.42f);
+            Vector4 headerActC = new Vector4(ink.X, ink.Y, ink.Z, 0.42f);
 
             var popupBg = new Vector4(0.024f, 0.027f, 0.035f, 0.97f);
             var brightText = new Vector4(0.92f, 0.93f, 0.95f, 1f);
@@ -365,7 +371,7 @@ namespace CharacterSelectPlugin.Windows
                 selectedCharacterIndex = tempCharacterIndex;
 
                 // NP-coloured chevron overlay over ImGui's default arrow.
-                DrawNpChevronOverlay(dl, charComboMin, charComboMax, scale, np, frameBg);
+                DrawNpChevronOverlay(dl, charComboMin, charComboMax, scale, ink, frameBg);
 
                 ImGui.SameLine(0, spacing);
 
@@ -450,7 +456,7 @@ namespace CharacterSelectPlugin.Windows
                 }
 
                 // NP-coloured chevron overlay over the design dropdown.
-                DrawNpChevronOverlay(dl, designComboMin, designComboMax, scale, np, frameBg);
+                DrawNpChevronOverlay(dl, designComboMin, designComboMax, scale, ink, frameBg);
 
                 // Apply button, extends from row top to chassis bottom (so the
                 // 3 px nameplate bar visually flows into it) and out to the
@@ -471,7 +477,9 @@ namespace CharacterSelectPlugin.Windows
                 ImGui.PushStyleColor(ImGuiCol.Button, applyBg);
                 ImGui.PushStyleColor(ImGuiCol.ButtonHovered, applyHov);
                 ImGui.PushStyleColor(ImGuiCol.ButtonActive, applyAct);
-                Vector4 applyTextColor = new Vector4(0.05f, 0.05f, 0.08f, 1f);
+                Vector4 applyTextColor = selectedCharacter?.NameplateLightText == true
+                    ? new Vector4(0.95f, 0.95f, 0.97f, 1f)
+                    : new Vector4(0.05f, 0.05f, 0.08f, 1f);
                 if (Plugin.Instance?.Configuration?.SelectedTheme == ThemeSelection.Custom
                     && Plugin.Instance.Configuration.CustomTheme.ColorOverrides.TryGetValue("custom.compactQS.applyText", out var packedAt)
                     && packedAt.HasValue)

@@ -1043,11 +1043,7 @@ namespace CharacterSelectPlugin.Windows.Components
                 plugin.SwitchPenumbraCollection(character.PenumbraCollection);
             }
             
-            // Apply Secret Mode mod states if configured
-            if (character.SecretModState != null && character.SecretModState.Any())
-            {
-                _ = plugin.ApplySecretModState(character);
-            }
+            _ = plugin.ApplySecretModState(character);
 
             plugin.ExecuteMacro(character.Macros, character, null);
             plugin.AchievementTracker?.OnSwitchFromMainWindow();
@@ -1242,22 +1238,22 @@ namespace CharacterSelectPlugin.Windows.Components
 {
             var filteredCharacters = GetFilteredCharacters();
 
-            if (filteredCharacters.Count <= charactersPerPage)
+            if (!UsingCustomPages && filteredCharacters.Count <= charactersPerPage)
             {
                 currentPage = 0;
                 return;
             }
 
-            int totalPages = (int)Math.Ceiling((double)filteredCharacters.Count / charactersPerPage);
+            int totalPages = TotalPageCount;
             if (totalPages <= 1) return;
 
             var pagedCharacters = GetPagedCharacters(filteredCharacters);
 
-            // For sparse pages, add extra spacing to push pagination down
+            // sparse pages push the bar down
             if (pagedCharacters.Count <= 4)
             {
                 float availableHeight = ImGui.GetContentRegionAvail().Y;
-                float minSpacingForPagination = availableHeight * 0.4f; // Push to bottom 40% of remaining space
+                float minSpacingForPagination = availableHeight * 0.4f;
 
                 ImGui.Dummy(new Vector2(0, Math.Max(50f * scale, minSpacingForPagination)));
             }
@@ -1419,16 +1415,16 @@ namespace CharacterSelectPlugin.Windows.Components
             ImGui.Spacing();
         }
 
-        // Inline top pagination, sits on the toolbar row at a computed X.
+        // top bar on the toolbar row
         private void DrawClassicInlinePagination(float scale)
 {
             var filteredCharacters = GetFilteredCharacters();
-            if (filteredCharacters.Count <= charactersPerPage) return;
+            if (!UsingCustomPages && filteredCharacters.Count <= charactersPerPage) return;
 
-            int totalPages = (int)Math.Ceiling((double)filteredCharacters.Count / charactersPerPage);
+            int totalPages = TotalPageCount;
             if (totalPages <= 1) return;
 
-            // Same dimensions as the bottom pagination so icons render cleanly inside the button bounds
+            // same dimensions as the bottom bar
             float buttonWidth = 30f * scale;
             float buttonHeight = 25f * scale;
             float buttonSpacing = 8f * scale;

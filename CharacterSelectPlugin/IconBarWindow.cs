@@ -374,7 +374,7 @@ namespace CharacterSelectPlugin.Windows
                     int side = Math.Min(img.Width, img.Height);
                     int cx = (img.Width - side) / 2;
                     int cy = (img.Height - side) / 2;
-                    img.Mutate(m => m.Crop(new Rectangle(cx, cy, side, side)).Resize(ThumbPx, ThumbPx));
+                    img.Mutate(m => m.Crop(new SixLabors.ImageSharp.Rectangle(cx, cy, side, side)).Resize(ThumbPx, ThumbPx));
                     byte[] buf = new byte[ThumbPx * ThumbPx * 4];
                     img.CopyPixelDataTo(buf);
                     thumbs[path] = Plugin.TextureProvider.CreateFromRaw(

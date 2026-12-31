@@ -4148,12 +4148,16 @@ namespace CharacterSelectPlugin.Windows
             if (editingDesign?.ModOptionSettings?.ContainsKey(mod.Directory) ?? false)
             {
                 // Use design's saved options
-                currentModOptions = new Dictionary<string, List<string>>(editingDesign.ModOptionSettings[mod.Directory]);
+                currentModOptions = CopyOptions(editingDesign.ModOptionSettings[mod.Directory]);
             }
             else if (GetEditingCharacter()?.ModOptionSettings?.ContainsKey(mod.Directory) ?? false)
             {
                 // Use character's saved options
-                currentModOptions = new Dictionary<string, List<string>>(GetEditingCharacter()!.ModOptionSettings![mod.Directory]);
+                currentModOptions = CopyOptions(GetEditingCharacter()!.ModOptionSettings![mod.Directory]);
+            }
+            else if (plugin.GetUsualModOptions(currentCollectionId, mod.Directory) is { } usual)
+            {
+                currentModOptions = usual;
             }
             else if (currentCollectionId != Guid.Empty)
             {
@@ -4593,7 +4597,8 @@ namespace CharacterSelectPlugin.Windows
             if (editingDesign != null)
             {
                 editingDesign.ModOptionSettings ??= new Dictionary<string, Dictionary<string, List<string>>>();
-                editingDesign.ModOptionSettings[optionsEditingMod.Directory] = new Dictionary<string, List<string>>(currentModOptions);
+                editingDesign.ModOptionSettings[optionsEditingMod.Directory] = CopyOptions(currentModOptions);
+                plugin.SaveConfiguration();
             }
             else
             {
@@ -4601,23 +4606,37 @@ namespace CharacterSelectPlugin.Windows
                 if (character != null)
                 {
                     character.ModOptionSettings ??= new Dictionary<string, Dictionary<string, List<string>>>();
-                    character.ModOptionSettings[optionsEditingMod.Directory] = new Dictionary<string, List<string>>(currentModOptions);
+                    character.ModOptionSettings[optionsEditingMod.Directory] = CopyOptions(currentModOptions);
                     plugin.SaveConfiguration();
                 }
-            }
-
-            // Apply the options immediately to Penumbra if we have a collection
-            if (currentCollectionId != Guid.Empty)
-            {
-                _ = Task.Run(async () =>
+                else
                 {
-                    foreach (var (groupName, options) in currentModOptions)
-                    {
-                        plugin.PenumbraIntegration.TrySetModSettings(currentCollectionId, optionsEditingMod.Directory, optionsEditingMod.Name, groupName, options);
-                        await Task.Delay(10);
-                    }
-                });
+                    ApplyOptionsToPenumbra();
+                }
             }
+        }
+
+        private static Dictionary<string, List<string>> CopyOptions(Dictionary<string, List<string>> options) =>
+            options.ToDictionary(kvp => kvp.Key, kvp => new List<string>(kvp.Value));
+
+        private void ApplyOptionsToPenumbra()
+        {
+            if (currentCollectionId == Guid.Empty || optionsEditingMod == null || currentModOptions == null)
+                return;
+
+            // The popup clears these fields as it closes
+            var collectionId = currentCollectionId;
+            var mod = optionsEditingMod;
+            var saved = CopyOptions(currentModOptions);
+
+            _ = Task.Run(async () =>
+            {
+                foreach (var (groupName, options) in saved)
+                {
+                    plugin.PenumbraIntegration.TrySetModSettings(collectionId, mod.Directory, mod.Name, groupName, options);
+                    await Task.Delay(10);
+                }
+            });
         }
 
         /// <summary>Clear custom mod options (revert to Penumbra defaults).</summary>
@@ -4629,6 +4648,7 @@ namespace CharacterSelectPlugin.Windows
             if (editingDesign != null)
             {
                 editingDesign.ModOptionSettings?.Remove(optionsEditingMod.Directory);
+                plugin.SaveConfiguration();
             }
             else
             {

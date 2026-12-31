@@ -91,7 +91,7 @@ namespace CharacterSelectPlugin
         public static readonly string CurrentPluginVersion = Version; // Match repo.json and .csproj version
 
         // Decoupled from the assembly version; bump only when patch notes content changes
-        public const string PatchNotesVersion = "2.1.2.0";
+        public const string PatchNotesVersion = "2.1.3.0";
         public const bool PatchNotesRequiresAck = false;
 
         /// <summary>
@@ -161,6 +161,8 @@ namespace CharacterSelectPlugin
 
         public List<Character> Characters => Configuration.Characters;
         public Vector3 NewCharacterColor { get; set; } = new Vector3(1.0f, 1.0f, 1.0f); // Default to white
+        public bool NewCharacterNameplateLightText { get; set; } = false;
+        public Vector3 NewCharacterNameTextColor { get; set; } = Vector3.One;
 
         // Temporary fields for adding a new character
         public string NewCharacterName { get; set; } = "";
@@ -187,6 +189,8 @@ namespace CharacterSelectPlugin
         public string NewCharacterHonorificSuffix { get; set; } = "";
         public Vector3 NewCharacterHonorificColor { get; set; } = new Vector3(1.0f, 1.0f, 1.0f);
         public Vector3 NewCharacterHonorificGlow { get; set; } = new Vector3(1.0f, 1.0f, 1.0f); // Default white
+        public bool NewCharacterHonorificNoColor { get; set; } = false;
+        public bool NewCharacterHonorificNoGlow { get; set; } = false;
         public Vector3? NewCharacterHonorificColor3 { get; set; } = null;  // Second colour for two-colour gradient
         public int? NewCharacterHonorificGradientSet { get; set; } = null;  // -1 = Two Colour Gradient
         public string? NewCharacterHonorificAnimationStyle { get; set; } = null;
@@ -199,10 +203,13 @@ namespace CharacterSelectPlugin
         
         // Penumbra Integration
         public PenumbraIntegration PenumbraIntegration { get; private set; } = null!;
+        public TryOnManager TryOn { get; private set; } = null!;
         public UserOverrideManager UserOverrideManager { get; private set; } = null!;
 
         // Shared Name Manager for other CS+ users' names
         public SharedNameManager? SharedNameManager { get; private set; }
+        private HeelsNameSync? heelsNameSync;
+        internal (Character Character, Vector3 Glow, Vector3 Text, long Tick)? NameColourPreview { get; set; }
 
         // RP Profile Lookup Manager for context menu
         public RPProfileLookupManager? RPProfileLookupManager { get; private set; }
@@ -348,12 +355,9 @@ namespace CharacterSelectPlugin
         private string? lastAppliedCharacter = null;
         public float UIScaleMultiplier => Configuration.UIScaleMultiplier;
 
-        // Fonts are built async by Dalamud's FontAtlas; until they're built,
-        // IFontHandle.Push() is a no-op and text falls back to the default ImGui
-        // font which has totally different metrics. Drawing in that window
-        // produces the "load-time scaling snap" the user sees. Once cached, this
-        // is a single boolean check per frame and stays true for the session.
+        // boutique fonts baked
         private bool _fontsReady;
+        private IFontAtlas fontAtlas = null!;
         // session-only classic fallback
         internal static bool FontFallbackThisSession = false;
         public bool FontsReady
@@ -371,39 +375,32 @@ namespace CharacterSelectPlugin
         }
 
         // the handles the first visible frame pushes
+        private (string Name, IFontHandle? Handle)[] _gateFonts = Array.Empty<(string, IFontHandle?)>();
+
         private bool GateFontsAvailable()
-            => OutfitSemi15 is { Available: true }
-            && OswaldSemi9 is { Available: true }
-            && OswaldSemi11 is { Available: true }
-            && OswaldSemi13 is { Available: true }
-            && OswaldSemi14 is { Available: true }
-            && OswaldMed11 is { Available: true }
-            && OswaldMed13 is { Available: true }
-            // the achievements page draws with these too, and renders unstyled glyphs without them
-            && OswaldBody10 is { Available: true }
-            && OswaldBody13 is { Available: true }
-            && OswaldMed9 is { Available: true }
-            && OswaldMed10 is { Available: true }
-            && OswaldSemi10 is { Available: true }
-            && OswaldSemiBig is { Available: true }
-            && OswaldSemiLarge is { Available: true }
-            && OswaldSemiMid is { Available: true }
-            && OswaldSemiTitle is { Available: true }
-            && OutfitBody12 is { Available: true }
-            && OutfitMed12 is { Available: true };
+        {
+            if (_gateFonts.Length == 0) return false;
+            foreach (var (_, handle) in _gateFonts)
+                if (handle is not { Available: true }) return false;
+            return true;
+        }
         // last baked scale + rebuild debounce
         private float _lastBakedFontScale = float.NaN;
         private double _scaleChangeStableSinceS = 0;
         private bool _fontRebuildInFlight = false;
 
-        // Logical-to-baked scale used by font lambdas. Includes the achUi boost
-        // so all "design pixels" tags in MakeFileFont calls remain meaningful.
-        // The lambdas multiply the design size by this value at atlas-build time.
+        // Dalamud adds the global scale
         private float GetLiveFontScale()
         {
-            float ui = ImGuiHelpers.GlobalScale;
             float mult = Configuration?.UIScaleMultiplier ?? 1f;
-            float live = ui * mult;
+            if (!float.IsFinite(mult) || mult <= 0.05f) mult = 1f;
+            return mult;
+        }
+
+        // rebake trigger, global scale included
+        private float GetFontTriggerScale()
+        {
+            float live = ImGuiHelpers.GlobalScale * GetLiveFontScale();
             if (!float.IsFinite(live) || live <= 0.05f) live = 1f;
             return live;
         }
@@ -428,27 +425,23 @@ namespace CharacterSelectPlugin
             return (path, Math.Clamp(scale, 0.5f, 2f));
         }
 
-        // Queues an async atlas rebuild when the live scale changes, debounced 200ms.
-        // Without it the MakeFileFont lambdas keep returning the stale baked size
+        // rebuild on scale change, 200ms debounce
         private void ScaleChangeWatcher()
         {
-            float live = GetLiveFontScale();
+            float live = GetFontTriggerScale();
             if (float.IsNaN(_lastBakedFontScale))
             {
-                // The initial atlas build already used GetLiveFontScale, so just record it
                 _lastBakedFontScale = live;
                 return;
             }
-            // a pending first bake reads the live scale itself
+            // first bake pending
             if (!_fontsReady && Configuration?.UseClassicLayout == false)
             {
                 _lastBakedFontScale = live;
                 return;
             }
-            if (_fontRebuildInFlight) return;
+            if (_fontRebuildInFlight || !fontAtlas.BuildTask.IsCompleted) return;
 
-            // Threshold deliberately small so 0.05 increments still rebuild;
-            // anything smaller is below 1px difference for our largest size.
             if (MathF.Abs(live - _lastBakedFontScale) < 0.005f)
             {
                 _scaleChangeStableSinceS = 0;
@@ -462,14 +455,13 @@ namespace CharacterSelectPlugin
             }
             if (now - _scaleChangeStableSinceS < 0.2) return;
 
-            // Debounce elapsed, kick the rebuild and freeze the trigger until
-            // the build completes so we don't double-queue.
+            // kick, freeze until done
             _fontRebuildInFlight = true;
             _lastBakedFontScale = live;
             _scaleChangeStableSinceS = 0;
             try
             {
-                var task = PluginInterface.UiBuilder.FontAtlas.BuildFontsAsync();
+                var task = fontAtlas.BuildFontsAsync();
                 _ = task.ContinueWith(_ => { _fontRebuildInFlight = false; });
             }
             catch (Exception ex)
@@ -480,15 +472,20 @@ namespace CharacterSelectPlugin
         }
 
         private Task? _requestedFontRebuildTask;
-        public bool FontsRebuilding => _requestedFontRebuildTask is { IsCompleted: false };
+        private bool _fontRebuildPending;
+        public bool FontsRebuilding => _fontRebuildPending || _requestedFontRebuildTask is { IsCompleted: false };
 
         public void RequestFontRebuild()
         {
-            if (FontsRebuilding)
+            if (_requestedFontRebuildTask is { IsCompleted: false } || !fontAtlas.BuildTask.IsCompleted)
+            {
+                _fontRebuildPending = true;
                 return;
+            }
+            _fontRebuildPending = false;
             try
             {
-                _requestedFontRebuildTask = PluginInterface.UiBuilder.FontAtlas.BuildFontsAsync();
+                _requestedFontRebuildTask = fontAtlas.BuildFontsAsync();
                 _requestedFontRebuildTask.ContinueWith(
                     t => Log?.Warning($"[CS+] Font atlas rebuild failed: {t.Exception?.GetBaseException().Message}"),
                     TaskContinuationOptions.OnlyOnFaulted);
@@ -496,9 +493,15 @@ namespace CharacterSelectPlugin
             catch (Exception ex) { Log?.Warning($"[CS+] Font atlas rebuild failed: {ex.Message}"); }
         }
 
+        private void PumpPendingFontRebuild()
+        {
+            if (_fontRebuildPending && fontAtlas.BuildTask.IsCompleted && _requestedFontRebuildTask is not { IsCompleted: false })
+                RequestFontRebuild();
+        }
+
         private string? FirstGateFontFailure()
         {
-            foreach (var handle in new[] { OutfitSemi15, OswaldSemi9, OswaldSemi11, OswaldSemi13, OswaldSemi14, OswaldMed11, OswaldMed13 })
+            foreach (var (_, handle) in _gateFonts)
             {
                 if (handle?.LoadException is { } ex)
                     return ex.GetBaseException().Message;
@@ -508,23 +511,21 @@ namespace CharacterSelectPlugin
 
         private string GateFontDiagnostics()
         {
-            var names = new[] { "OutfitSemi15", "OswaldSemi9", "OswaldSemi11", "OswaldSemi13", "OswaldSemi14", "OswaldMed11", "OswaldMed13" };
-            var handles = new[] { OutfitSemi15, OswaldSemi9, OswaldSemi11, OswaldSemi13, OswaldSemi14, OswaldMed11, OswaldMed13 };
             var sb = new System.Text.StringBuilder();
-            for (int i = 0; i < handles.Length; i++)
+            for (int i = 0; i < _gateFonts.Length; i++)
             {
+                var (name, handle) = _gateFonts[i];
                 if (i > 0) sb.Append(", ");
-                sb.Append(names[i]).Append('=');
-                if (handles[i] == null) sb.Append("null");
-                else if (handles[i]!.LoadException is { } ex) sb.Append("failed: ").Append(ex.GetBaseException().Message);
-                else sb.Append(handles[i]!.Available ? "ready" : "pending");
+                sb.Append(name).Append('=');
+                if (handle == null) sb.Append("null");
+                else if (handle.LoadException is { } ex) sb.Append("failed: ").Append(ex.GetBaseException().Message);
+                else sb.Append(handle.Available ? "ready" : "pending");
             }
-            try { sb.Append(" | atlas build: ").Append(PluginInterface.UiBuilder.FontAtlas.BuildTask.Status); }
+            try { sb.Append(" | atlas build: ").Append(fontAtlas.BuildTask.Status); }
             catch { }
             return sb.ToString();
         }
 
-        // Gives fonts a fresh try when the layout toggle changes
         public void OnLayoutModeChanged()
         {
             FontFallbackThisSession = false;
@@ -532,7 +533,8 @@ namespace CharacterSelectPlugin
             _fontFallbackAnnounced = false;
             _firstDrawUITime = -1.0;
             _fontsReady = false;
-            RequestFontRebuild();
+            if (fontAtlas.BuildTask.IsCompleted && !GateFontsAvailable())
+                RequestFontRebuild();
         }
 
         private string? _pendingSessionCharacterName = null;
@@ -543,6 +545,7 @@ namespace CharacterSelectPlugin
         private readonly Dictionary<string, (string designName, DateTime time)> lastRandomDesignApplied = new();
         private readonly Dictionary<string, DateTime> lastDesignMacroExecuted = new();
         private bool randomDesignCRAppliedThisSession = false;
+        private readonly object modOptionsLock = new();
 
         // Persisted macro - kept alive so the game can finish processing /wait commands.
         // Cleaned up on next execution or plugin dispose.
@@ -722,10 +725,12 @@ namespace CharacterSelectPlugin
             
             // Initialize Penumbra integration services
             PenumbraIntegration = new PenumbraIntegration(PluginInterface, Log, ClientState);
+            TryOn = new TryOnManager(this);
             UserOverrideManager = new UserOverrideManager(PluginInterface);
 
             // Initialize shared name manager for other CS+ users' names
             SharedNameManager = new SharedNameManager(this, Log);
+            heelsNameSync = new HeelsNameSync(this, PluginInterface);
 
             // Initialize RP profile lookup manager for context menu
             RPProfileLookupManager = new RPProfileLookupManager(this, Log);
@@ -944,10 +949,12 @@ namespace CharacterSelectPlugin
             PluginInterface.UiBuilder.Draw += DrawUI;
             PluginInterface.UiBuilder.OpenConfigUi += ToggleQuickSwitchUI;
             PluginInterface.UiBuilder.OpenMainUi += ToggleMainUI;
+            PluginInterface.UiBuilder.DisableGposeUiHide = Configuration.ShowInGPose;
             
-            // Each lambda reads the live scale at atlas-build time, so a rebuild
-            // re-bakes at the new size instead of bilinear-scaling the old atlas
-            NameFont = PluginInterface.UiBuilder.FontAtlas.NewDelegateFontHandle(e =>
+            fontAtlas = PluginInterface.UiBuilder.CreateFontAtlas(FontAtlasAutoRebuildMode.Disable, isGlobalScaled: true, debugName: "fonts");
+
+            // sizes resolved at bake time
+            NameFont = fontAtlas.NewDelegateFontHandle(e =>
             {
                 e.OnPreBuild(tk => tk.AddDalamudAssetFont(Dalamud.DalamudAsset.NotoSansCjkMedium, new()
                 {
@@ -955,7 +962,7 @@ namespace CharacterSelectPlugin
                 }));
             });
 
-            ToastPointsFont = PluginInterface.UiBuilder.FontAtlas.NewDelegateFontHandle(e =>
+            ToastPointsFont = fontAtlas.NewDelegateFontHandle(e =>
             {
                 e.OnPreBuild(tk => tk.AddDalamudAssetFont(Dalamud.DalamudAsset.NotoSansCjkMedium, new()
                 {
@@ -1014,7 +1021,7 @@ namespace CharacterSelectPlugin
             {
                 // Logical design size. OnPreBuild re-resolves scale and role overrides
                 // each atlas build, so a plain rebuild applies changes.
-                return PluginInterface.UiBuilder.FontAtlas.NewDelegateFontHandle(e =>
+                return fontAtlas.NewDelegateFontHandle(e =>
                     e.OnPreBuild(tk =>
                     {
                         string path = defaultPath;
@@ -1083,7 +1090,7 @@ namespace CharacterSelectPlugin
                     }));
             }
 
-            HeaderFont = PluginInterface.UiBuilder.FontAtlas.NewDelegateFontHandle(e =>
+            HeaderFont = fontAtlas.NewDelegateFontHandle(e =>
             {
                 e.OnPreBuild(tk =>
                 {
@@ -1167,7 +1174,18 @@ namespace CharacterSelectPlugin
             StatMidSmallFont = OswaldSemiMidSmall;
             StatSmallFont    = OswaldSemiSmall;
 
-            // handle creation queues the atlas build on its own
+            _gateFonts = new (string, IFontHandle?)[]
+            {
+                ("OutfitSemi15", OutfitSemi15), ("OswaldSemi9", OswaldSemi9), ("OswaldSemi11", OswaldSemi11),
+                ("OswaldSemi13", OswaldSemi13), ("OswaldSemi14", OswaldSemi14), ("OswaldMed11", OswaldMed11),
+                ("OswaldMed13", OswaldMed13), ("OswaldBody10", OswaldBody10), ("OswaldBody13", OswaldBody13),
+                ("OswaldMed9", OswaldMed9), ("OswaldMed10", OswaldMed10), ("OswaldSemi10", OswaldSemi10),
+                ("OswaldSemiBig", OswaldSemiBig), ("OswaldSemiLarge", OswaldSemiLarge), ("OswaldSemiMid", OswaldSemiMid),
+                ("OswaldSemiTitle", OswaldSemiTitle), ("OutfitBody12", OutfitBody12), ("OutfitMed12", OutfitMed12),
+            };
+
+            // startup bake
+            _ = fontAtlas.BuildFontsAsync();
 
             ClientState.Login += OnLogin;
             ClientState.Logout += OnLogout;
@@ -1308,7 +1326,6 @@ namespace CharacterSelectPlugin
 
             ClientState.Login += () =>
             {
-                lastAppliedCharacter = null;
                 Plugin.Log.Debug($"[Character Select+] Local character name: {ObjectTable.LocalPlayer?.Name.TextValue}");
             };
 
@@ -1347,7 +1364,8 @@ namespace CharacterSelectPlugin
                         ChatGui,
                         ClientState,
                         Log,
-                        Condition
+                        Condition,
+                        DataManager
                     );
                 }
                 catch (Exception ex)
@@ -1452,7 +1470,8 @@ namespace CharacterSelectPlugin
                     ChatGui,
                     ClientState,
                     Log,
-                    Condition
+                    Condition,
+                    DataManager
                 );
                 Log.Info("[Dialogue] Dialogue processor initialized on-demand.");
             }
@@ -1543,12 +1562,25 @@ namespace CharacterSelectPlugin
 
         private string? lastKnownLocalPhysicalName;
 
+        // Who was last in game, and on which world
+        private string? sessionPhysicalName;
+        private uint sessionWorldId;
+        private bool loggedOut;
+
         private void OnLogout(int type, int code)
         {
+            loggedOut = true;
+            TryOn.Stop();
         }
 
         private void OnLogin()
         {
+            loggedOut = false;
+            loginTime = DateTime.Now;
+            autoLoadAlreadyRanThisStartup = false;
+            assignmentAppliedForCharacter = null;
+            lastAppliedCharacter = null;
+
             if (ObjectTable.LocalPlayer == null || !ClientState.IsLoggedIn)
             {
                 Plugin.Log.Debug("[OnLogin] Ignored - LocalPlayer is null or not logged in.");
@@ -1556,10 +1588,17 @@ namespace CharacterSelectPlugin
             }
 
             if (ObjectTable.LocalPlayer is { } lp && lp.HomeWorld.IsValid)
+            {
                 lastKnownLocalPhysicalName = $"{lp.Name.TextValue}@{lp.HomeWorld.Value.Name.ToString()}";
 
-            autoLoadAlreadyRanThisStartup = false; // Reset assignment flag for new login
-            loginTime = DateTime.Now;
+                // Same character on a different world: data centre travel
+                if (lastKnownLocalPhysicalName == sessionPhysicalName && lp.CurrentWorld.RowId != sessionWorldId)
+                {
+                    Plugin.Log.Debug($"[AutoLoad] {sessionPhysicalName} changed world - keeping current profile");
+                    lastAppliedCharacter = sessionPhysicalName;
+                }
+            }
+
             shouldApplyPoses = true;
             suppressIdleSaveForFrames = 60;
             secondsSinceLogin = 0f;
@@ -1706,7 +1745,7 @@ namespace CharacterSelectPlugin
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    Plugin.Log.Error($"[NameChange] Server returned {response.StatusCode}");
+                    Plugin.Log.Debug($"[NameChange] Server returned {response.StatusCode}");
                     return new NameChangeResult { HasWarning = true, Error = "Server error" };
                 }
 
@@ -1748,7 +1787,7 @@ namespace CharacterSelectPlugin
             }
             catch (Exception ex)
             {
-                Plugin.Log.Error($"[NameChange] Error: {ex.Message}");
+                Plugin.Log.Debug($"[NameChange] Error: {ex.Message}");
                 return new NameChangeResult { HasWarning = true, Error = ex.Message };
             }
         }
@@ -1923,38 +1962,6 @@ namespace CharacterSelectPlugin
             SaveConfiguration();
             if (character == null) return;
 
-            // Capture baseline mod options for CR restoration.
-            if (Configuration.EnableConflictResolution && character.OriginalCollectionState == null)
-            {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        var (success, collectionId, collectionName) = PenumbraIntegration.GetCurrentCollection();
-                        if (success)
-                        {
-                            // Get all enabled mods in the collection
-                            var modSettings = await Task.Run(() => PenumbraIntegration.GetAllModSettingsRobust(collectionId));
-                            if (modSettings != null)
-                            {
-                                var enabledMods = modSettings
-                                    .Where(kvp => kvp.Value.Item1) // Only enabled mods
-                                    .Select(kvp => kvp.Key)
-                                    .ToList();
-                                
-                                // Capture the current options for all enabled mods
-                                character.OriginalCollectionState = PenumbraIntegration.CaptureCurrentModOptions(collectionId, enabledMods);
-                                Log.Info($"Captured original mod state for {character.Name}: {character.OriginalCollectionState?.Count ?? 0} mods with options");
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error($"Error capturing original mod state: {ex}");
-                    }
-                });
-            }
-            
             // Switch Penumbra UI collection to match the character's collection
             if (!string.IsNullOrEmpty(character.PenumbraCollection))
             {
@@ -1989,63 +1996,9 @@ namespace CharacterSelectPlugin
                 else
                 {
                     // Fallback to character-level Secret Mode state
-                    _ = ApplySecretModState(character);
+                    _ = ApplySecretModState(character, design: design);
                 }
-                
-                bool hasOriginalState = character.OriginalCollectionState != null && character.OriginalCollectionState.Any();
-                bool newDesignHasOptions = design.ModOptionSettings != null && design.ModOptionSettings.Any();
-                var prevOverrideKeys = character.ActiveDesignModOverrides ?? new HashSet<string>();
 
-                if (Configuration.EnableConflictResolution && (hasOriginalState || newDesignHasOptions || prevOverrideKeys.Count > 0))
-                {
-                    var newOverrideKeys = design.ModOptionSettings?.Keys.ToHashSet() ?? new HashSet<string>();
-                    character.ActiveDesignModOverrides = newOverrideKeys;
-
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            var (success, collectionId, collectionName) = PenumbraIntegration.GetCurrentCollection();
-                            if (success)
-                            {
-                                // Revert only mods the previous design overrode that the new design no longer does
-                                var modsToRevert = prevOverrideKeys.Where(k => !newOverrideKeys.Contains(k)).ToList();
-                                if (modsToRevert.Count > 0 && hasOriginalState)
-                                {
-                                    var revertState = new Dictionary<string, Dictionary<string, List<string>>>();
-                                    foreach (var modDir in modsToRevert)
-                                    {
-                                        if (character.OriginalCollectionState!.TryGetValue(modDir, out var baseline))
-                                            revertState[modDir] = baseline;
-                                    }
-                                    if (revertState.Count > 0)
-                                    {
-                                        Log.Info($"Reverting {revertState.Count} mod(s) overridden by previous design before applying '{design.Name}'");
-                                        await PenumbraIntegration.ApplyModOptionsForDesign(collectionId, revertState);
-                                        if (newDesignHasOptions)
-                                            await Task.Delay(100); // brief pause before layering overrides
-                                    }
-                                }
-
-                                // Step 2: layer the new design's overrides on top (if any)
-                                if (newDesignHasOptions)
-                                {
-                                    Log.Info($"Applying mod options for design '{design.Name}' in collection '{collectionName}'");
-                                    await PenumbraIntegration.ApplyModOptionsForDesign(collectionId, design.ModOptionSettings);
-                                }
-                            }
-                            else
-                            {
-                                Log.Warning("Could not get current collection to apply mod options");
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Error($"Error applying mod options for design: {ex}");
-                        }
-                    });
-                }
-                
                 // Apply the design's macro (use advanced macro for CR mode)
                 // Design macros represent the outfit's desired state, so always run in full.
                 // The same-character filter applies to the character macro only (bootstrap
@@ -2075,7 +2028,7 @@ namespace CharacterSelectPlugin
                             ExecuteMacro($"/glamour automation enable {automation}", character, design.Name);
                     }
 
-                    if (!string.IsNullOrWhiteSpace(design.CustomizePlusProfile))
+                    if (Configuration.UseCustomizePlus && !string.IsNullOrWhiteSpace(design.CustomizePlusProfile))
                     {
                         ApplyCustomizePlusProfile(design.CustomizePlusProfile);
                     }
@@ -2102,25 +2055,9 @@ namespace CharacterSelectPlugin
                 {
                     _ = ApplySecretModState(character);
                 }
-
-                if (Configuration.EnableConflictResolution && character.ModOptionSettings != null && character.ModOptionSettings.Any())
+                else
                 {
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            var (success, collectionId, collectionName) = PenumbraIntegration.GetCurrentCollection();
-                            if (success)
-                            {
-                                Log.Info($"Applying character-level mod options for '{character.Name}' - {character.ModOptionSettings.Count} mods with custom options");
-                                await PenumbraIntegration.ApplyModOptionsForDesign(collectionId, character.ModOptionSettings);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Error($"Error applying character mod options: {ex}");
-                        }
-                    });
+                    ApplyModOptions(character, null);
                 }
             }
 
@@ -2370,6 +2307,7 @@ namespace CharacterSelectPlugin
             updateCheckTimer?.Dispose();
             updateCheckTimer = null;
 
+            TryOn?.Stop();
             AchievementTracker?.Dispose();
 
             WindowSystem.RemoveAllWindows();
@@ -2391,6 +2329,7 @@ namespace CharacterSelectPlugin
             PoseManager?.Dispose();
             dialogueProcessor?.Dispose();
             playerNameProcessor?.Dispose();
+            heelsNameSync?.Dispose();
             SharedNameManager?.Dispose();
             RPProfileLookupManager?.Dispose();
             IntegrationListProvider?.Dispose();
@@ -3091,6 +3030,7 @@ namespace CharacterSelectPlugin
             ProcessPendingLinkedProfileFromServer();
 
             ScaleChangeWatcher();
+            PumpPendingFontRebuild();
 
             // self-heal out of the fallback
             if (FontFallbackThisSession)
@@ -3281,6 +3221,10 @@ namespace CharacterSelectPlugin
                     Alias = string.IsNullOrWhiteSpace(NewCharacterAlias) ? null : NewCharacterAlias,
                     ExcludeFromNameSync = NewCharacterExcludeFromNameSync,
                     AccentFollowsNameplate = NewCharacterAccentFollows,
+                    NameplateLightText = NewCharacterNameplateLightText,
+                    NameTextColor = NewCharacterNameTextColor,
+                    HonorificNoColor = NewCharacterHonorificNoColor,
+                    HonorificNoGlow = NewCharacterHonorificNoGlow,
                     UseGlitchNameEffect = NewCharacterUseGlitchNameEffect,
                     AnimatedImagePath = NewCharacterAnimatedImagePath,
                     CutoutImagePath = NewCharacterCutoutImagePath,
@@ -3380,6 +3324,11 @@ namespace CharacterSelectPlugin
                 NewCharacterHonorificColor3 = null;
                 NewCharacterHonorificGradientSet = null;
                 NewCharacterHonorificAnimationStyle = null;
+                NewCharacterHonorificNoColor = false;
+                NewCharacterHonorificNoGlow = false;
+                NewCharacterNameplateLightText = false;
+                NewCharacterNameTextColor = Vector3.One;
+                NewCharacterTag = "";
                 NewCharacterMoodlePreset = ""; //MOODLES
                 NewCharacterIdlePoseIndex = 8; // IDLES
                 NewCharacterAutomation = ""; //AUTOMATIONS
@@ -3407,6 +3356,9 @@ namespace CharacterSelectPlugin
 
         public unsafe void ExecuteMacro(string macroText, Character? character, string? designName, bool filterJobChanges = true)
         {
+            if (character != null)
+                TryOn.Stop(redraw: false);
+
             if (string.IsNullOrWhiteSpace(macroText))
                 return;
 
@@ -3455,7 +3407,7 @@ namespace CharacterSelectPlugin
             foreach (var raw in macroText.Split('\n'))
             {
                 var cmd = raw.Trim();
-                if (cmd.Length > 0 && cmd.StartsWith("/"))
+                if (cmd.Length > 0 && cmd.StartsWith("/") && !IsForUnusedPlugin(cmd))
                     allCommands.Add(cmd);
             }
 
@@ -3489,6 +3441,12 @@ namespace CharacterSelectPlugin
                 }
             }
         }
+        // Plugins switched off in Settings
+        private bool IsForUnusedPlugin(string cmd) =>
+            (!Configuration.UseCustomizePlus && cmd.StartsWith("/customize", StringComparison.OrdinalIgnoreCase))
+            || (!Configuration.UseHonorific && cmd.StartsWith("/honorific", StringComparison.OrdinalIgnoreCase))
+            || (!Configuration.UseMoodles && cmd.StartsWith("/moodle", StringComparison.OrdinalIgnoreCase));
+
         private string GetTargetGearsetFromMacro(string macro)
         {
             var lines = macro.Split('\n');
@@ -5004,8 +4962,8 @@ namespace CharacterSelectPlugin
                 }
                 else
                 {
-                    Plugin.Log.Warning($"[UploadProfile] Failed to upload profile for {characterName}: {response.StatusCode}");
-                    Plugin.Log.Warning($"[UploadProfile] Server response: {responseJson}");
+                    Plugin.Log.Debug($"[UploadProfile] Failed to upload profile for {characterName}: {response.StatusCode}");
+                    Plugin.Log.Debug($"[UploadProfile] Server response: {responseJson}");
 
                     if (response.StatusCode == System.Net.HttpStatusCode.Forbidden && !shown403ThisSession.Contains(characterName))
                     {
@@ -5017,6 +4975,10 @@ namespace CharacterSelectPlugin
             catch (NullReferenceException nre)
             {
                 Plugin.Log.Debug($"[UploadProfile] NullReference for {characterName}: {nre.Message}");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                Plugin.Log.Debug($"[UploadProfile] Server unreachable for {characterName}: {ex.Message}");
             }
             catch (Exception ex)
             {
@@ -5265,6 +5227,18 @@ namespace CharacterSelectPlugin
             if (!ClientState.IsLoggedIn || ObjectTable.LocalPlayer == null)
                 return;
 
+            // Reading an NPC's name overwrites text the game is building
+            bool playingAsNpc = Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.RolePlaying];
+
+            if (!loggedOut && !playingAsNpc && ObjectTable.LocalPlayer is { } current && current.HomeWorld.IsValid)
+            {
+                sessionPhysicalName = $"{current.Name.TextValue}@{current.HomeWorld.Value.Name}";
+                sessionWorldId = current.CurrentWorld.RowId;
+            }
+
+            if (!loggedOut && !playingAsNpc)
+                heelsNameSync?.Update();
+
             // Process pending shared name lookups (has internal rate limiting)
             if (Configuration.EnableSharedNameReplacement && SharedNameManager != null)
             {
@@ -5492,7 +5466,7 @@ namespace CharacterSelectPlugin
                 }
             }
 
-            if (player.HomeWorld.IsValid && ClientState.IsLoggedIn)
+            if (!playingAsNpc && player.HomeWorld.IsValid && ClientState.IsLoggedIn)
             {
                 string world = player.HomeWorld.Value.Name.ToString();
                 string fullKey = $"{player.Name.TextValue}@{world}";
@@ -5767,7 +5741,7 @@ namespace CharacterSelectPlugin
                 // Healers
                 24 or 28 or 33 or 40 => "Healer",
                 // Melee DPS
-                20 or 22 or 30 or 34 or 39 or 41 => "Melee",
+                20 or 22 or 30 or 34 or 39 or 41 or 43 => "Melee",
                 // Ranged Physical DPS
                 23 or 31 or 38 => "Ranged",
                 // Caster DPS
@@ -6265,6 +6239,8 @@ namespace CharacterSelectPlugin
                     return;
                 }
 
+                TryOn.Stop(restoreLook: false);
+
                 int objectIndex = (int)local.ObjectIndex;
                 nint playerAddress = local.Address;
 
@@ -6284,8 +6260,11 @@ namespace CharacterSelectPlugin
                 // 2. Clear Honorific forced title via command (no IPC exists for forced titles)
                 try
                 {
-                    CommandManager.ProcessCommand("/honorific force clear | silent");
-                    Log.Debug("[RevertAllChanges] Honorific forced title cleared via command");
+                    if (Configuration.UseHonorific)
+                    {
+                        CommandManager.ProcessCommand("/honorific force clear | silent");
+                        Log.Debug("[RevertAllChanges] Honorific forced title cleared via command");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -6295,8 +6274,11 @@ namespace CharacterSelectPlugin
                 // 3. Clear Moodles via IPC
                 try
                 {
-                    moodlesClearStatusIpc?.InvokeAction(playerAddress);
-                    Log.Debug("[RevertAllChanges] Moodles cleared");
+                    if (Configuration.UseMoodles)
+                    {
+                        moodlesClearStatusIpc?.InvokeAction(playerAddress);
+                        Log.Debug("[RevertAllChanges] Moodles cleared");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -6307,7 +6289,9 @@ namespace CharacterSelectPlugin
                 try
                 {
                     // First get the active profile ID
-                    var activeResult = customizePlusGetActiveProfileIpc?.InvokeFunc((ushort)objectIndex);
+                    var activeResult = Configuration.UseCustomizePlus
+                        ? customizePlusGetActiveProfileIpc?.InvokeFunc((ushort)objectIndex)
+                        : null;
                     if (activeResult?.Item1 == 0 && activeResult?.Item2 != null)
                     {
                         // Disable the profile by its GUID
@@ -6683,6 +6667,10 @@ namespace CharacterSelectPlugin
                 // Set flag to prevent character CR from overwriting design CR
                 randomDesignCRAppliedThisSession = true;
             }
+            else
+            {
+                ApplyModOptions(character, selectedDesign);
+            }
             
             // Execute the selected design's macro
             ExecuteMacro(selectedDesign.IsAdvancedMode ? selectedDesign.AdvancedMacro : selectedDesign.Macro, character, selectedDesign.Name);
@@ -7053,13 +7041,19 @@ namespace CharacterSelectPlugin
 
         public Character? GetActiveCharacter()
         {
+            if (Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.RolePlaying])
+                return null;
+
             if (ObjectTable.LocalPlayer?.HomeWorld.IsValid != true)
                 return null;
 
             string localName = ObjectTable.LocalPlayer.Name.TextValue;
             string worldName = ObjectTable.LocalPlayer.HomeWorld.Value.Name.ToString();
-            string fullKey = $"{localName}@{worldName}";
+            return GetActiveCharacter($"{localName}@{worldName}");
+        }
 
+        public Character? GetActiveCharacter(string fullKey)
+        {
             // Find which CS+ character is currently active for this physical character
             if (ActiveProfilesByPlayerName.TryGetValue(fullKey, out var activeCharacterName))
             {
@@ -7243,11 +7237,117 @@ namespace CharacterSelectPlugin
             }
         }
 
+        // Puts back what the last design changed, then sets this one's options
+        public void ApplyModOptions(Character character, CharacterDesign? design, Guid? collectionOverride = null)
+        {
+            if (!Configuration.EnableConflictResolution || PenumbraIntegration?.IsPenumbraAvailable != true)
+                return;
+
+            // Design options win over the character's
+            var wanted = new Dictionary<string, Dictionary<string, List<string>>>(character.ModOptionSettings ?? new());
+            foreach (var (mod, options) in design?.ModOptionSettings ?? new())
+                wanted[mod] = options;
+
+            try
+            {
+                lock (modOptionsLock)
+                {
+                    if (wanted.Count == 0 && Configuration.UsualModOptions.Count == 0)
+                        return;
+
+                    var collectionId = collectionOverride ?? Guid.Empty;
+                    if (collectionId == Guid.Empty)
+                    {
+                        collectionId = string.IsNullOrWhiteSpace(character.PenumbraCollection)
+                            ? PenumbraIntegration.GetCurrentCollection().collectionId
+                            : penumbraGetCollectionsIpc?.InvokeFunc()?.FirstOrDefault(c =>
+                                string.Equals(c.Value, character.PenumbraCollection, StringComparison.OrdinalIgnoreCase)).Key ?? Guid.Empty;
+                    }
+                    if (collectionId == Guid.Empty)
+                    {
+                        Log.Warning($"No collection found to set mod options for '{character.Name}'");
+                        return;
+                    }
+
+                    var key = collectionId.ToString();
+                    var usual = Configuration.UsualModOptions.TryGetValue(key, out var stored)
+                        ? new Dictionary<string, Dictionary<string, List<string>>>(stored)
+                        : new();
+                    var installed = PenumbraIntegration.GetModList();
+                    bool changed = false;
+                    int restored = 0;
+
+                    foreach (var mod in usual.Keys.Where(m => !wanted.ContainsKey(m) && installed.ContainsKey(m)).ToList())
+                    {
+                        foreach (var (group, picks) in usual[mod])
+                            PenumbraIntegration.TrySetModSettings(collectionId, mod, installed[mod], group, picks);
+                        usual.Remove(mod);
+                        changed = true;
+                        restored++;
+                    }
+
+                    foreach (var (mod, chosen) in wanted)
+                    {
+                        if (!installed.TryGetValue(mod, out var modName))
+                            continue;
+
+                        if (!usual.ContainsKey(mod))
+                        {
+                            var (success, _, _, current) = PenumbraIntegration.GetCurrentModSettings(collectionId, mod, modName);
+                            if (success && current.Count > 0)
+                            {
+                                usual[mod] = current;
+                                changed = true;
+                            }
+                        }
+
+                        var options = usual.TryGetValue(mod, out var own)
+                            ? new Dictionary<string, List<string>>(own)
+                            : new Dictionary<string, List<string>>();
+                        foreach (var (group, picks) in chosen)
+                            options[group] = picks;
+
+                        foreach (var (group, picks) in options)
+                            PenumbraIntegration.TrySetModSettings(collectionId, mod, modName, group, picks);
+                    }
+
+                    if (changed)
+                    {
+                        // Swapped whole, a save may be reading the old one
+                        var all = new Dictionary<string, Dictionary<string, Dictionary<string, List<string>>>>(Configuration.UsualModOptions);
+                        if (usual.Count > 0) all[key] = usual;
+                        else all.Remove(key);
+                        Configuration.UsualModOptions = all;
+                        _ = Framework.RunOnFrameworkThread(() => Configuration.Save());
+                    }
+
+                    Log.Info($"Mod options for '{design?.Name ?? character.Name}': {wanted.Count} set, {restored} put back");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Error applying mod options: {ex}");
+            }
+        }
+
+        // A mod's own options, ignoring any design's currently in place
+        public Dictionary<string, List<string>>? GetUsualModOptions(Guid collectionId, string modDirectory) =>
+            Configuration.UsualModOptions.TryGetValue(collectionId.ToString(), out var mods)
+            && mods.TryGetValue(modDirectory, out var options)
+                ? options.ToDictionary(o => o.Key, o => new List<string>(o.Value))
+                : null;
+
         public async Task ApplyDesignModState(Character character, CharacterDesign design, Guid? collectionOverride = null)
         {
             // Check if Conflict Resolution is enabled
-            if (!Configuration.EnableConflictResolution || design.SecretModState == null)
+            if (!Configuration.EnableConflictResolution)
                 return;
+
+            if (design.SecretModState == null)
+            {
+                ApplyModOptions(character, design, collectionOverride);
+                return;
+            }
 
             try
             {
@@ -7456,13 +7556,7 @@ namespace CharacterSelectPlugin
                 
                 Log.Info($"[DEBUG] Conflict Resolution for design '{design.Name}': Disabled {modsToDisable.Count} mods, Enabled {modsToEnable.Count} mods");
 
-                // Apply design-specific mod option settings (detailed configurations)
-                if (design.ModOptionSettings != null && design.ModOptionSettings.Any())
-                {
-                    Log.Info($"Applying mod option settings for design '{design.Name}' - {design.ModOptionSettings.Count} mods with custom options");
-                    await Task.Delay(50); // Small delay before applying detailed options
-                    PenumbraIntegration?.ApplyModOptionsForDesign(collectionId, design.ModOptionSettings);
-                }
+                ApplyModOptions(character, design, collectionId);
 
                 Log.Info($"Applied Conflict Resolution mod state for design '{design.Name}' - {design.SecretModState.Count} mods configured");
             }
@@ -7472,14 +7566,17 @@ namespace CharacterSelectPlugin
             }
         }
         
-        public async Task ApplySecretModState(Character character, Guid? collectionOverride = null)
+        public async Task ApplySecretModState(Character character, Guid? collectionOverride = null, CharacterDesign? design = null)
         {
             // Check if Conflict Resolution is enabled
             if (!Configuration.EnableConflictResolution)
                 return;
-                
+
             if (character.SecretModState == null || !character.SecretModState.Any())
+            {
+                ApplyModOptions(character, design, collectionOverride);
                 return;
+            }
                 
             try
             {
@@ -7665,7 +7762,9 @@ namespace CharacterSelectPlugin
                 
                 // Wait for all operations to complete
                 await Task.WhenAll(disableTasks.Concat(enableTasks));
-                
+
+                ApplyModOptions(character, design, collectionId);
+
                 Log.Info($"Applied Conflict Resolution mod state for character '{character.Name}' - {character.SecretModState.Count} mods configured");
             }
             catch (Exception ex)
@@ -8138,7 +8237,8 @@ namespace CharacterSelectPlugin
                 }
                 else if (hasCharacterMods)
                 {
-                    await ApplySecretModState(character, currentCollectionId);
+                    await ApplySecretModState(character, currentCollectionId,
+                        designIndex >= 0 && designIndex < character.Designs.Count ? character.Designs[designIndex] : null);
                 }
             }
             catch (Exception ex)
@@ -8195,7 +8295,7 @@ namespace CharacterSelectPlugin
                     }
                 }
                 // Parse CustomizePlus profile commands - handle enable format: /customize profile enable <me>, ProfileName
-                else if (trimmed.Contains("/customize profile enable", StringComparison.OrdinalIgnoreCase))
+                else if (Configuration.UseCustomizePlus && trimmed.Contains("/customize profile enable", StringComparison.OrdinalIgnoreCase))
                 {
                     var parts = trimmed.Split(',');
                     if (parts.Length >= 2)

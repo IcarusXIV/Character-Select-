@@ -158,7 +158,8 @@ namespace CharacterSelectPlugin
                 if (string.IsNullOrEmpty(displayName)) return ret;
 
                 // Build wave SeString at the CURRENT animation phase
-                var fresh = CreateColoredName(displayName, activeChar.NameplateColor, forPartyList: false);
+                var (glow, text) = GetSelfColours(activeChar);
+                var fresh = CreateColoredName(displayName, glow, text, forPartyList: false);
                 var encoded = fresh.Encode();
                 if (encoded == null || encoded.Length == 0) return ret;
 
@@ -209,6 +210,18 @@ namespace CharacterSelectPlugin
             return true;
         }
 
+        private (Vector3 Glow, Vector3 Text)? lastPreview;
+
+        // Unsaved colours from the edit form, active character only
+        private (Vector3 Glow, Vector3 Text)? GetColourPreview() =>
+            plugin.NameColourPreview is { } p
+            && Environment.TickCount64 - p.Tick < 250
+            && ReferenceEquals(p.Character, plugin.GetActiveCharacter())
+                ? (p.Glow, p.Text) : null;
+
+        private (Vector3 Glow, Vector3 Text) GetSelfColours(Character character) =>
+            GetColourPreview() ?? (character.NameplateColor, character.NameTextColor);
+
         /// <summary>
         /// Request nameplate redraw for smooth animation on other players' names.
         /// Call this periodically from framework update when shared name replacement is enabled.
@@ -223,7 +236,9 @@ namespace CharacterSelectPlugin
             bool overridesActive = plugin.Configuration.ShowCSNameOnAppliedTargets
                                 && plugin.LocalTargetOverrides.Count > 0;
 
-            if (!sharedWaveActive && !overridesActive)
+            var preview = GetColourPreview();
+
+            if (!sharedWaveActive && !overridesActive && preview == lastPreview)
                 return;
 
             var now = DateTime.UtcNow;
@@ -231,6 +246,7 @@ namespace CharacterSelectPlugin
                 return;
 
             lastRedrawRequest = now;
+            lastPreview = preview;
             namePlateGui.RequestRedraw();
         }
 
@@ -260,9 +276,12 @@ namespace CharacterSelectPlugin
         [DllImport("user32.dll")]
         private static extern short GetAsyncKeyState(int vKey);
 
-        /// <summary>Check if reveal actual names keybind is being held.</summary>
+        /// <summary>Check if reveal actual names keybind is being held, or a quest has you playing as an NPC.</summary>
         private bool IsRevealKeybindHeld()
         {
+            if (Plugin.Condition[ConditionFlag.RolePlaying])
+                return true;
+
             if (!plugin.Configuration.EnableRevealActualNamesKeybind)
                 return false;
 
@@ -333,12 +352,12 @@ namespace CharacterSelectPlugin
 
         /// <summary>Create coloured name with wave glow effect and italics.</summary>
         /// <param name="forPartyList">If true, uses gold glow in instances for visibility.</param>
-        private SeString CreateColoredName(string name, Vector3 glowColor, bool forPartyList = false)
+        private SeString CreateColoredName(string name, Vector3 glowColor, Vector3 textColor, bool forPartyList = false)
         {
             var textElements = GetTextElements(name);
 
             if (plugin.Configuration.UseSimpleNameplateGlow)
-                return CreateSimpleColoredName(name, glowColor, forPartyList);
+                return CreateSimpleColoredName(name, glowColor, textColor, forPartyList);
 
             if (forPartyList && IsInInstance())
                 glowColor = InstancePartyListGlowColor;
@@ -347,7 +366,7 @@ namespace CharacterSelectPlugin
             payloads.Add(EmphasisItalicPayload.ItalicsOn);
 
             var builder = new LuminaSeStringBuilder();
-            builder.PushColorRgba(new Vector4(1f, 1f, 1f, 1f));
+            builder.PushColorRgba(new Vector4(textColor, 1f));
 
             // Dynamic group size: cap at MaxWaveEdgeGroups to keep payload small enough
             // to coexist with Honorific's wave glow on the same nameplate
@@ -374,7 +393,7 @@ namespace CharacterSelectPlugin
 
             // Safety fallback: if our SeString is too large, use simple glow
             if (result.Encode().Length > MaxSafeSeStringBytes)
-                return CreateSimpleColoredName(name, glowColor, forPartyList);
+                return CreateSimpleColoredName(name, glowColor, textColor, forPartyList);
 
             return result;
         }
@@ -385,7 +404,7 @@ namespace CharacterSelectPlugin
 
         /// <summary>Create coloured name with simple solid glow (no wave animation) and italics.</summary>
         /// <param name="forPartyList">If true, uses gold glow in instances for visibility.</param>
-        private SeString CreateSimpleColoredName(string name, Vector3 glowColor, bool forPartyList = false)
+        private SeString CreateSimpleColoredName(string name, Vector3 glowColor, Vector3 textColor, bool forPartyList = false)
         {
             // In instances, party list uses a fixed gold glow so CS+ names are always recognisable
             if (forPartyList && IsInInstance())
@@ -396,7 +415,7 @@ namespace CharacterSelectPlugin
             payloads.Add(EmphasisItalicPayload.ItalicsOn);
 
             var builder = new LuminaSeStringBuilder();
-            builder.PushColorRgba(new Vector4(1f, 1f, 1f, 1f)); // White text color
+            builder.PushColorRgba(new Vector4(textColor, 1f));
             builder.PushEdgeColorRgba(new Vector4(glowColor, 1f));
             builder.Append(name);
             builder.PopEdgeColor();
@@ -412,7 +431,7 @@ namespace CharacterSelectPlugin
 
         /// <summary>Replace name in text, preserving context (level, FC tag, etc.) with italics.</summary>
         /// <param name="useWave">If false, always use simple glow (for target bar which doesn't animate).</param>
-        private SeString? CreateColoredNameWithContext(string fullText, string nameToReplace, string newName, Vector3 glowColor, bool useWave = true)
+        private SeString? CreateColoredNameWithContext(string fullText, string nameToReplace, string newName, Vector3 glowColor, Vector3 textColor, bool useWave = true)
         {
             var nameIndex = fullText.IndexOf(nameToReplace, StringComparison.OrdinalIgnoreCase);
             if (nameIndex < 0)
@@ -440,7 +459,7 @@ namespace CharacterSelectPlugin
             payloads.Add(EmphasisItalicPayload.ItalicsOn);
 
             var builder = new LuminaSeStringBuilder();
-            builder.PushColorRgba(new Vector4(1f, 1f, 1f, 1f));
+            builder.PushColorRgba(new Vector4(textColor, 1f));
 
             if (!useWave || plugin.Configuration.UseSimpleNameplateGlow)
             {
@@ -482,7 +501,7 @@ namespace CharacterSelectPlugin
         }
 
         /// <summary>Create chat name with italics and solid glow.</summary>
-        private SeString CreateChatName(string name, Vector3 glowColor)
+        private SeString CreateChatName(string name, Vector3 glowColor, Vector3 textColor)
         {
             // Chat always uses simple glow, no per-char wave - just pass name through
             var payloads = new List<Payload>();
@@ -492,7 +511,7 @@ namespace CharacterSelectPlugin
 
             // Coloured name with solid glow
             var coloredBuilder = new LuminaSeStringBuilder();
-            coloredBuilder.PushColorRgba(new Vector4(1f, 1f, 1f, 1f));
+            coloredBuilder.PushColorRgba(new Vector4(textColor, 1f));
             coloredBuilder.PushEdgeColorRgba(new Vector4(glowColor, 1f));
             coloredBuilder.Append(name);
             coloredBuilder.PopEdgeColor();
@@ -511,6 +530,9 @@ namespace CharacterSelectPlugin
             INamePlateUpdateContext context,
             IReadOnlyList<INamePlateUpdateHandler> handlers)
         {
+            if (Plugin.Condition[ConditionFlag.RolePlaying])
+                return;
+
             var localPlayer = Plugin.ObjectTable.LocalPlayer;
             if (localPlayer == null)
                 return;
@@ -546,7 +568,7 @@ namespace CharacterSelectPlugin
                         gameObject != null &&
                         plugin.LocalTargetOverrides.TryGet(gameObject.GameObjectId, out var localOvr))
                     {
-                        handler.NameParts.Text = CreateSimpleColoredName(localOvr.DisplayName, localOvr.NameplateColor);
+                        handler.NameParts.Text = CreateSimpleColoredName(localOvr.DisplayName, localOvr.NameplateColor, localOvr.NameTextColor);
                         try { handler.RemoveTitle(); } catch { }
                         try { handler.RemoveFreeCompanyTag(); } catch { }
                         try { handler.RemoveStatusPrefix(); } catch { }
@@ -568,7 +590,8 @@ namespace CharacterSelectPlugin
                     var displayName = !string.IsNullOrWhiteSpace(activeChar?.Alias) ? activeChar.Alias : activeChar?.Name;
                     if (selfReplacementEnabled && activeChar != null && !string.IsNullOrEmpty(displayName) && !revealActualNames)
                     {
-                        handler.NameParts.Text = CreateColoredName(displayName, activeChar.NameplateColor, forPartyList: false);
+                        var (glow, text) = GetSelfColours(activeChar);
+                        handler.NameParts.Text = CreateColoredName(displayName, glow, text, forPartyList: false);
                         selfNameplateReplaced = true;
 
                         // Hide FC tag
@@ -621,9 +644,9 @@ namespace CharacterSelectPlugin
                             // Replace with their CS+ name
                             // Use simple glow if configured (disables wave animation for others)
                             if (plugin.Configuration.UseSimpleGlowForOthers)
-                                handler.NameParts.Text = CreateSimpleColoredName(sharedEntry.CSName, sharedEntry.NameplateColor);
+                                handler.NameParts.Text = CreateSimpleColoredName(sharedEntry.CSName, sharedEntry.NameplateColor, sharedEntry.NameTextColor);
                             else
-                                handler.NameParts.Text = CreateColoredName(sharedEntry.CSName, sharedEntry.NameplateColor);
+                                handler.NameParts.Text = CreateColoredName(sharedEntry.CSName, sharedEntry.NameplateColor, sharedEntry.NameTextColor);
                             replacedNameplateNames.Add(physicalName);
                         }
                         else if (replacedNameplateNames.Contains(physicalName))
@@ -673,7 +696,7 @@ namespace CharacterSelectPlugin
                 var chatDisplayName = !string.IsNullOrWhiteSpace(activeChar?.Alias) ? activeChar.Alias : activeChar?.Name;
                 if (activeChar != null && !plugin.IsNameSyncExcluded(activeChar) && !string.IsNullOrEmpty(chatDisplayName))
                 {
-                    chatMessage.Sender = ReplaceSenderName(chatMessage.Sender, localName, chatDisplayName, activeChar.NameplateColor);
+                    chatMessage.Sender = ReplaceSenderName(chatMessage.Sender, localName, chatDisplayName, activeChar.NameplateColor, activeChar.NameTextColor);
                     return;
                 }
             }
@@ -686,7 +709,7 @@ namespace CharacterSelectPlugin
                 if (match.HasValue)
                 {
                     var (sharedEntry, originalName) = match.Value;
-                    chatMessage.Sender = ReplaceSenderName(chatMessage.Sender, originalName, sharedEntry.CSName, sharedEntry.NameplateColor);
+                    chatMessage.Sender = ReplaceSenderName(chatMessage.Sender, originalName, sharedEntry.CSName, sharedEntry.NameplateColor, sharedEntry.NameTextColor);
                 }
             }
         }
@@ -694,7 +717,7 @@ namespace CharacterSelectPlugin
         /// <summary>
         /// Replaces a name in the sender SeString with a colored version
         /// </summary>
-        private SeString ReplaceSenderName(SeString sender, string originalName, string newName, Vector3 glowColor)
+        private SeString ReplaceSenderName(SeString sender, string originalName, string newName, Vector3 glowColor, Vector3 textColor)
         {
             var newPayloads = new List<Payload>();
             bool nameReplaced = false;
@@ -716,7 +739,7 @@ namespace CharacterSelectPlugin
                             newPayloads.Add(new TextPayload(beforeName));
 
                         // Add italicized name with solid glow for chat (more visible indicator)
-                        var chatName = CreateChatName(newName, glowColor);
+                        var chatName = CreateChatName(newName, glowColor, textColor);
                         newPayloads.AddRange(chatName.Payloads);
 
                         if (!string.IsNullOrEmpty(afterName))
@@ -779,7 +802,8 @@ namespace CharacterSelectPlugin
                     if (activeChar != null && !plugin.IsNameSyncExcluded(activeChar) && !string.IsNullOrEmpty(targetDisplayName))
                     {
                         var localName = localPlayer.Name.TextValue;
-                        ReplaceNameInAllTextNodes(addon, localName, targetDisplayName, activeChar.NameplateColor);
+                        var (glow, text) = GetSelfColours(activeChar);
+                        ReplaceNameInAllTextNodes(addon, localName, targetDisplayName, glow, text);
                     }
                 }
 
@@ -930,7 +954,8 @@ namespace CharacterSelectPlugin
                         try
                         {
                             var selfDisplayName = !string.IsNullOrWhiteSpace(activeChar.Alias) ? activeChar.Alias : activeChar.Name;
-                            var coloredName = CreateSimpleColoredName(selfDisplayName, activeChar.NameplateColor, forPartyList: true);
+                            var (glow, text) = GetSelfColours(activeChar);
+                            var coloredName = CreateSimpleColoredName(selfDisplayName, glow, text, forPartyList: true);
                             var coloredBytes = coloredName.Encode();
 
                             byte[] prefixBytes = null;
@@ -974,7 +999,7 @@ namespace CharacterSelectPlugin
                 {
                     try
                     {
-                        var coloredName = CreateSimpleColoredName(entry.CSName, entry.NameplateColor, forPartyList: true);
+                        var coloredName = CreateSimpleColoredName(entry.CSName, entry.NameplateColor, entry.NameTextColor, forPartyList: true);
                         var coloredBytes = coloredName.Encode();
                         int prefixLen = slotPrefix?.Length ?? 0;
                         var finalBytes = new byte[prefixLen + coloredBytes.Length + 1];
@@ -1108,13 +1133,13 @@ namespace CharacterSelectPlugin
         }
 
         // Replaces a name in all text nodes of an addon, recursing into component sub-nodes.
-        private unsafe void ReplaceNameInAllTextNodes(AtkUnitBase* addon, string originalName, string newName, Vector3 glowColor)
+        private unsafe void ReplaceNameInAllTextNodes(AtkUnitBase* addon, string originalName, string newName, Vector3 glowColor, Vector3 textColor)
         {
             if (addon == null) return;
-            WalkAndReplaceNames(addon->UldManager.NodeList, addon->UldManager.NodeListCount, originalName, newName, glowColor, 0);
+            WalkAndReplaceNames(addon->UldManager.NodeList, addon->UldManager.NodeListCount, originalName, newName, glowColor, textColor, 0);
         }
 
-        private unsafe void WalkAndReplaceNames(AtkResNode** nodeList, int nodeCount, string originalName, string newName, Vector3 glowColor, int depth)
+        private unsafe void WalkAndReplaceNames(AtkResNode** nodeList, int nodeCount, string originalName, string newName, Vector3 glowColor, Vector3 textColor, int depth)
         {
             if (nodeList == null || depth > 6) return;
 
@@ -1128,7 +1153,7 @@ namespace CharacterSelectPlugin
                     var componentNode = (AtkComponentNode*)node;
                     var component = componentNode->Component;
                     if (component != null)
-                        WalkAndReplaceNames(component->UldManager.NodeList, component->UldManager.NodeListCount, originalName, newName, glowColor, depth + 1);
+                        WalkAndReplaceNames(component->UldManager.NodeList, component->UldManager.NodeListCount, originalName, newName, glowColor, textColor, depth + 1);
                     continue;
                 }
 
@@ -1151,7 +1176,7 @@ namespace CharacterSelectPlugin
 
                 if (!string.IsNullOrEmpty(plainText) && plainText.Contains(originalName, StringComparison.OrdinalIgnoreCase))
                 {
-                    var replacedSeString = CreateColoredNameWithContext(plainText, originalName, newName, glowColor, useWave: false);
+                    var replacedSeString = CreateColoredNameWithContext(plainText, originalName, newName, glowColor, textColor, useWave: false);
                     if (replacedSeString != null)
                     {
                         try { textNode->SetText(replacedSeString.Encode()); } catch { }
@@ -1205,7 +1230,7 @@ namespace CharacterSelectPlugin
                 {
                     var (sharedEntry, originalName) = match.Value;
                     // Target bar doesn't animate, so use simple glow (useWave: false)
-                    var replacedSeString = CreateColoredNameWithContext(plainText, originalName, sharedEntry.CSName, sharedEntry.NameplateColor, useWave: false);
+                    var replacedSeString = CreateColoredNameWithContext(plainText, originalName, sharedEntry.CSName, sharedEntry.NameplateColor, sharedEntry.NameTextColor, useWave: false);
                     if (replacedSeString != null)
                     {
                         try

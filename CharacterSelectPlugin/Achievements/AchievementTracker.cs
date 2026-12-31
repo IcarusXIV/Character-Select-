@@ -527,7 +527,7 @@ namespace CharacterSelectPlugin.Achievements
                         retroUnlocks.Add("profile_connection");
                 }
 
-                if (character.NameplateColor != default && data.TryUnlock("profile_color"))
+                if (character.NameplateColor != new Vector3(1f, 1f, 1f) && data.TryUnlock("profile_color"))
                     retroUnlocks.Add("profile_color");
                 if (character.Tags?.Count > 0 && data.TryUnlock("discover_tags"))
                     retroUnlocks.Add("discover_tags");

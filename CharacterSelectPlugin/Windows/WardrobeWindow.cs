@@ -176,6 +176,9 @@ public class WardrobeWindow : Window, IDisposable
     // Window
     private bool pendingClose = false;
 
+    private Vector2 tryOnStopMin;
+    private Vector2 tryOnStopMax;
+
     public WardrobeWindow(Plugin plugin) : base("Wardrobe###CSPlusWardrobeBoutique",
         ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoDocking |
         ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse |
@@ -1752,6 +1755,9 @@ public class WardrobeWindow : Window, IDisposable
                 peakAlpha: flareA);
         }
 
+        if (plugin.TryOn.DesignId == d.Id)
+            DrawTryOnBanner(dl, slot, mn, mx, s);
+
         dl.PopClipRect();
 
         // ── Layer 6.6: chamfer corner masks ──
@@ -1835,6 +1841,45 @@ public class WardrobeWindow : Window, IDisposable
         // InvisibleButtons used to swallow mousedown so the drag area never
         // saw it. Card hit-testing now happens at gesture-release time against
         // the cached slot rects.
+    }
+
+    private void DrawTryOnBanner(ImDrawListPtr dl, CardSlot slot, Vector2 mn, Vector2 mx, float s)
+    {
+        float h = 38f * s;
+        var barMin = new Vector2(mn.X, mx.Y - h);
+
+        bool hovered = false;
+        if (slot.Tier == CardTier.Focus)
+        {
+            tryOnStopMin = barMin;
+            tryOnStopMax = mx;
+            hovered = OverTryOnStop(slot.Design) && ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
+        }
+
+        dl.AddRectFilled(barMin, mx, Boutique.U32(hovered ? accent : new Vector4(0f, 0f, 0f, 0.80f)));
+        dl.AddRectFilled(barMin, new Vector2(mx.X, barMin.Y + 1f * s), Boutique.U32(accent));
+
+        var ink = hovered
+            ? Boutique.SlotOrDefault("custom.button.text", new Vector4(0x1A / 255f, 0x14 / 255f, 0x08 / 255f, 1f))
+            : accentWarm;
+        using (plugin.OswaldSemiSmall?.Push())
+        {
+            string text = hovered ? "TAKE OFF" : "TRYING ON";
+            float track = 2f * s;
+            float textW = Boutique.MeasureTrackedText(text, track);
+            var pos = new Vector2(
+                MathF.Round((mn.X + mx.X - textW) * 0.5f),
+                MathF.Round(mx.Y - (h + ImGui.GetFontSize()) * 0.5f));
+            Boutique.DrawTrackedText(dl, pos, text, Boutique.U32(ink), track);
+        }
+    }
+
+    private bool OverTryOnStop(CharacterDesign design)
+    {
+        var mp = ImGui.GetIO().MousePos;
+        return plugin.TryOn.DesignId == design.Id
+            && mp.X >= tryOnStopMin.X && mp.X <= tryOnStopMax.X
+            && mp.Y >= tryOnStopMin.Y && mp.Y <= tryOnStopMax.Y;
     }
 
     private void DrawCardPlaceholder(ImDrawListPtr dl, Vector2 mn, Vector2 mx, float brightness, float s)
@@ -1995,7 +2040,7 @@ public class WardrobeWindow : Window, IDisposable
 
     private void DrawApplyPill(ImDrawListPtr dl, CardSlot focus, float rowFrameBot, float s)
     {
-        if (!focusHovered) return;
+        if (!focusHovered || OverTryOnStop(focus.Design)) return;
         float k = (float)((ImGui.GetTime() - focusHoverStart) / 0.18);
         float vis = Math.Clamp(k, 0f, 1f);
         if (vis <= 0f) return;
@@ -2841,7 +2886,11 @@ public class WardrobeWindow : Window, IDisposable
                 }
                 if (hit != null)
                 {
-                    if (hit.Tier == CardTier.Focus)
+                    if (hit.Tier == CardTier.Focus && OverTryOnStop(hit.Design))
+                    {
+                        plugin.TryOn.Stop();
+                    }
+                    else if (hit.Tier == CardTier.Focus)
                     {
                         int designIndex = character.Designs.IndexOf(hit.Design);
                         if (designIndex >= 0) TriggerApply(hit.Design, designIndex, character);
@@ -2930,6 +2979,11 @@ public class WardrobeWindow : Window, IDisposable
         {
             ImGui.TextColored(Boutique.Text, focus.Design.Name ?? "Untitled");
             ImGui.Separator();
+            bool otherCharacter = (plugin.GetActiveCharacter() ?? plugin.activeCharacter)?.Name != character.Name;
+            if (otherCharacter && plugin.TryOn.DesignId != focus.Design.Id && ImGui.MenuItem("Try on"))
+                plugin.TryOn.Start(character, focus.Design);
+            if (plugin.TryOn.DesignId != null && ImGui.MenuItem("Take off"))
+                plugin.TryOn.Stop();
             if (ImGui.MenuItem("Set Preview from Clipboard"))
             {
                 var captureDesign = focus.Design;

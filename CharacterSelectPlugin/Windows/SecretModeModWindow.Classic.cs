@@ -1052,7 +1052,11 @@ namespace CharacterSelectPlugin.Windows
             if (editingDesign?.ModOptionSettings?.ContainsKey(mod.Directory) ?? false)
             {
                 // Use design's saved options
-                currentModOptions = new Dictionary<string, List<string>>(editingDesign.ModOptionSettings[mod.Directory]);
+                currentModOptions = CopyOptions(editingDesign.ModOptionSettings[mod.Directory]);
+            }
+            else if (editingDesign != null && plugin.GetUsualModOptions(currentCollectionId, mod.Directory) is { } usual)
+            {
+                currentModOptions = usual;
             }
             else if (currentCollectionId != Guid.Empty)
             {
@@ -1128,20 +1132,12 @@ namespace CharacterSelectPlugin.Windows
                 editingDesign.ModOptionSettings ??= new Dictionary<string, Dictionary<string, List<string>>>();
 
                 // Save the current options
-                editingDesign.ModOptionSettings[optionsEditingMod.Directory] = new Dictionary<string, List<string>>(currentModOptions);
+                editingDesign.ModOptionSettings[optionsEditingMod.Directory] = CopyOptions(currentModOptions);
+                plugin.SaveConfiguration();
             }
-
-            // Apply the options immediately to Penumbra if we have a collection
-            if (currentCollectionId != Guid.Empty)
+            else
             {
-                _ = Task.Run(async () =>
-                {
-                    foreach (var (groupName, options) in currentModOptions)
-                    {
-                        plugin.PenumbraIntegration.TrySetModSettings(currentCollectionId, optionsEditingMod.Directory, optionsEditingMod.Name, groupName, options);
-                        await Task.Delay(10); // Small delay to avoid overwhelming Penumbra
-                    }
-                });
+                ApplyOptionsToPenumbra();
             }
 
             // Saved mod options to design (log removed to prevent spam)
@@ -1155,6 +1151,7 @@ namespace CharacterSelectPlugin.Windows
 
             // Remove from design settings
             editingDesign.ModOptionSettings?.Remove(optionsEditingMod.Directory);
+            plugin.SaveConfiguration();
 
             // Cleared mod options from design (log removed to prevent spam)
         }

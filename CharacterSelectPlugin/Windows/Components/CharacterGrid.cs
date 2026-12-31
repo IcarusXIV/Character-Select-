@@ -35,6 +35,7 @@ namespace CharacterSelectPlugin.Windows.Components
 
         // Pagination
         private int currentPage = 0;
+        private int pageBeforeSearch = -1;
         private int charactersPerPage = 40;
         private List<(int characterIndex, Vector2 min, Vector2 max)> cardRects = new();
         private int? currentDropTargetIndex = null;
@@ -84,6 +85,7 @@ namespace CharacterSelectPlugin.Windows.Components
             public Vector2 ImgMax;
             public float Scale;
             public Vector4 NpCol;
+            public bool LightText;
         }
         private readonly List<PendingAppliedChip> pendingAppliedChips = new();
 
@@ -137,14 +139,28 @@ namespace CharacterSelectPlugin.Windows.Components
         public string SearchQuery
         {
             get => searchQuery;
-            set
+            set => ApplySearchQuery(value);
+        }
+
+        private void ApplySearchQuery(string? value)
+        {
+            value ??= "";
+            if (searchQuery == value) return;
+            bool wasEmpty = string.IsNullOrWhiteSpace(searchQuery);
+            bool isEmpty = string.IsNullOrWhiteSpace(value);
+            if (wasEmpty && !isEmpty)
+                pageBeforeSearch = currentPage;
+            searchQuery = value;
+            if (isEmpty && pageBeforeSearch >= 0)
             {
-                if (searchQuery != value)
-                {
-                    searchQuery = value ?? "";
-                    InvalidateFilterCache();
-                }
+                currentPage = pageBeforeSearch;
+                pageBeforeSearch = -1;
             }
+            else if (!isEmpty)
+            {
+                currentPage = 0;
+            }
+            InvalidateFilterCache();
         }
 
         public string SelectedTag
@@ -155,6 +171,7 @@ namespace CharacterSelectPlugin.Windows.Components
                 if (selectedTag != value)
                 {
                     selectedTag = string.IsNullOrEmpty(value) ? "All" : value;
+                    currentPage = 0;
                     InvalidateFilterCache();
                 }
             }
@@ -1007,6 +1024,7 @@ namespace CharacterSelectPlugin.Windows.Components
                             if (ImGui.Selectable(tag, isSelected))
                             {
                                 selectedTag = tag;
+                                currentPage = 0;
                                 InvalidateFilterCache();
                             }
 
@@ -1025,8 +1043,7 @@ namespace CharacterSelectPlugin.Windows.Components
                 showSearchBar = !showSearchBar;
                 if (!showSearchBar)
                 {
-                    searchQuery = "";
-                    InvalidateFilterCache();
+                    ApplySearchQuery("");
                 }
                 else
                 {
@@ -1040,8 +1057,9 @@ namespace CharacterSelectPlugin.Windows.Components
             {
                 ImGui.SameLine(ImGui.GetWindowWidth() - (265f * scale));
                 ImGui.SetNextItemWidth(210f * scale);
-                if (ImGui.InputTextWithHint("##SearchCharacters", "Search characters...", ref searchQuery, 100))
-                    InvalidateFilterCache();
+                var typed = searchQuery;
+                if (ImGui.InputTextWithHint("##SearchCharacters", "Search characters...", ref typed, 100))
+                    ApplySearchQuery(typed);
             }
         }
 
@@ -1250,7 +1268,7 @@ namespace CharacterSelectPlugin.Windows.Components
                     var chipPos = new Vector2(
                         pc.ImgMin.X + 5f * pc.Scale,
                         pc.ImgMax.Y - chipSize.Y - 6f * pc.Scale);
-                    Boutique.DrawAppliedChip(dl, chipPos, 1.8f * pc.Scale, pc.Scale, pc.NpCol);
+                    Boutique.DrawAppliedChip(dl, chipPos, 1.8f * pc.Scale, pc.Scale, pc.NpCol, pc.LightText);
                 }
             }
             pendingAppliedChips.Clear();
@@ -1708,12 +1726,7 @@ namespace CharacterSelectPlugin.Windows.Components
             var slipMin = cardMin + wiggleOffset;
             var slipMax = cardMax + wiggleOffset;
 
-            // Boutique nameplate colour: prefer character.NameplateColor, fall back to palette by index
-            Vector4 npCol;
-            if (character.NameplateColor.LengthSquared() > 0.001f)
-                npCol = new Vector4(character.NameplateColor.X, character.NameplateColor.Y, character.NameplateColor.Z, 1f);
-            else
-                npCol = Boutique.NpColorByIndex(index);
+            var npCol = new Vector4(character.NameplateColor.X, character.NameplateColor.Y, character.NameplateColor.Z, 1f);
 
             // Custom theme override
             if (plugin.Configuration.SelectedTheme == ThemeSelection.Custom)
@@ -1987,6 +2000,7 @@ namespace CharacterSelectPlugin.Windows.Components
                     ImgMax = imgMax,
                     Scale = scale,
                     NpCol = npCol,
+                    LightText = character.NameplateLightText,
                 });
             }
             if (isMainCharacter && plugin.Configuration.ShowMainCharacterCrown)
@@ -4430,32 +4444,7 @@ namespace CharacterSelectPlugin.Windows.Components
                 plugin.SwitchPenumbraCollection(character.PenumbraCollection);
             }
 
-            // Apply Secret Mode mod states if configured
-            if (character.SecretModState != null && character.SecretModState.Any())
-            {
-                _ = plugin.ApplySecretModState(character);
-            }
-
-            // Apply character-level mod option settings (CR-gated)
-            if (plugin.Configuration.EnableConflictResolution && character.ModOptionSettings != null && character.ModOptionSettings.Any())
-            {
-                _ = System.Threading.Tasks.Task.Run(async () =>
-                {
-                    try
-                    {
-                        var (success, collectionId, collectionName) = plugin.PenumbraIntegration.GetCurrentCollection();
-                        if (success)
-                        {
-                            Plugin.Log.Info($"[CharacterGrid] Applying character-level mod options for '{character.Name}' - {character.ModOptionSettings.Count} mods");
-                            await plugin.PenumbraIntegration.ApplyModOptionsForDesign(collectionId, character.ModOptionSettings);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Plugin.Log.Error($"[CharacterGrid] Error applying character mod options: {ex}");
-                    }
-                });
-            }
+            _ = plugin.ApplySecretModState(character);
 
             plugin.ExecuteMacro(character.Macros, character, null);
             plugin.AchievementTracker?.OnSwitchFromMainWindow();
@@ -4614,6 +4603,9 @@ namespace CharacterSelectPlugin.Windows.Components
             }
             else
             {
+                int totalPages = Math.Max(1, (filteredCharacters.Count + charactersPerPage - 1) / charactersPerPage);
+                if (currentPage >= totalPages) currentPage = totalPages - 1;
+                if (currentPage < 0) currentPage = 0;
                 int startIndex = currentPage * charactersPerPage;
                 pagedResult = filteredCharacters.Skip(startIndex).Take(charactersPerPage).ToList();
             }

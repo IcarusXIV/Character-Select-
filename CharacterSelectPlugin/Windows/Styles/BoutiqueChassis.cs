@@ -1036,7 +1036,7 @@ public static class BoutiqueChassis
     }
 
     /// <summary>Applied chip tinted with the character's nameplate colour.</summary>
-    public static void DrawAppliedChip(ImDrawListPtr dl, Vector2 pos, float trackPx, float scale, Vector4 npCol)
+    public static void DrawAppliedChip(ImDrawListPtr dl, Vector2 pos, float trackPx, float scale, Vector4 npCol, bool lightText = false)
     {
         float dotSize = 5f * scale;
         float gap = 6f * scale;
@@ -1045,19 +1045,17 @@ public static class BoutiqueChassis
         var size = MeasureAppliedChip(trackPx, scale);
         var min = pos;
         var max = pos + size;
-        // Solid dark slip, no double-layer alpha bleed.
+        var inkCol = lightText ? new Vector4(0.95f, 0.95f, 0.97f, 1f) : npCol;
         dl.AddRectFilled(min, max, CodexChassis.U32(new Vector4(0.04f, 0.04f, 0.05f, 0.92f)));
-        // 1px npCol underline (was gold)
         dl.AddLine(new Vector2(min.X, max.Y - 1f * scale),
                    new Vector2(max.X, max.Y - 1f * scale),
-                   CodexChassis.U32(npCol), 1f * scale);
+                   CodexChassis.U32(inkCol), 1f * scale);
 
-        // Square pip in nameplate colour
         var pipC = new Vector2(min.X + padX + dotSize * 0.5f, min.Y + size.Y * 0.5f);
-        DrawSquarePip(dl, pipC, dotSize * 0.5f, npCol);
+        DrawSquarePip(dl, pipC, dotSize * 0.5f, inkCol);
 
         DrawTrackedText(dl, new Vector2(min.X + padX + dotSize + gap, min.Y + padTop),
-            "APPLIED", CodexChassis.U32(npCol), trackPx);
+            "APPLIED", CodexChassis.U32(inkCol), trackPx);
     }
 
     /// <summary>Backwards-compat overload, defaults to Gold.</summary>
@@ -2424,7 +2422,7 @@ public static class BoutiqueChassis
     /// picker popup (which inherits the boutique form style stack). Returns
     /// true if the colour was changed this frame.
     /// </summary>
-    public static bool DrawBoutiqueColorSwatch(string id, ref Vector3 colour, float scale)
+    public static bool DrawBoutiqueColorSwatch(string id, ref Vector3 colour, float scale, Action? popupExtra = null)
     {
         var dl = ImGui.GetWindowDrawList();
         var pos = ImGui.GetCursorScreenPos();
@@ -2461,6 +2459,7 @@ public static class BoutiqueChassis
         {
             changed = ImGui.ColorPicker3($"##picker_{id}", ref colour,
                 ImGuiColorEditFlags.NoLabel);
+            popupExtra?.Invoke();
             ImGui.EndPopup();
         }
         return changed;

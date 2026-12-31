@@ -140,7 +140,7 @@ namespace CharacterSelectPlugin.Windows
 
             ImGui.SameLine();
             ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 10);
-            ImGui.TextColored(new Vector4(0.75f, 0.75f, 0.85f, 1.0f), "Glamourer Bulk Import, Wardrobe Picker & Penumbra 1.7");
+            ImGui.TextColored(new Vector4(0.75f, 0.75f, 0.85f, 1.0f), "Name Sync Returns, Try On & Immersive Dialogue Fixes");
 
             ImGui.Separator();
             ImGui.Spacing();
@@ -169,7 +169,7 @@ namespace CharacterSelectPlugin.Windows
             ImGui.PopStyleColor();
 
             ImGui.SetCursorPos(new Vector2(20, 55));
-            ImGui.TextColored(new Vector4(0.75f, 0.75f, 0.85f, 1.0f), "Glamourer Bulk Import, Wardrobe Picker & Penumbra 1.7");
+            ImGui.TextColored(new Vector4(0.75f, 0.75f, 0.85f, 1.0f), "Name Sync Returns, Try On & Immersive Dialogue Fixes");
         }
 
         private void DrawPatchNotes(float totalScale)
@@ -184,9 +184,9 @@ namespace CharacterSelectPlugin.Windows
 
             ImGui.PushTextWrapPos();
 
-            if (DrawModernCollapsingHeader("v2.1.2.0 - Custom Theme, Fonts, Icon Bar & Roster Pages", new Vector4(0.4f, 0.9f, 0.4f, 1.0f), true))
+            if (DrawModernCollapsingHeader("v2.1.3.0 - Name Sync Returns, Try On & Immersive Dialogue Fixes", new Vector4(0.4f, 0.9f, 0.4f, 1.0f), true))
             {
-                Draw212Notes();
+                Draw213Notes();
 
                 if (!hasScrolledToEnd)
                 {
@@ -197,6 +197,11 @@ namespace CharacterSelectPlugin.Windows
                     ImGui.PopStyleColor();
                     ImGui.Spacing();
                 }
+            }
+
+            if (DrawModernCollapsingHeader("v2.1.2.0 - Custom Theme, Fonts, Icon Bar & Roster Pages", new Vector4(0.75f, 0.75f, 0.85f, 1.0f), false))
+            {
+                Draw212Notes();
             }
 
             if (DrawModernCollapsingHeader("v2.1.1.0 - Achievements, Wardrobe, QoL & Optimizations", new Vector4(0.75f, 0.75f, 0.85f, 1.0f), false))
@@ -297,6 +302,61 @@ namespace CharacterSelectPlugin.Windows
             ImGui.PopTextWrapPos();
 
             ImGui.EndChild();
+            ImGui.Spacing();
+        }
+
+        private void Draw213Notes()
+        {
+            // Name Sync
+            DrawFeatureSection("\uf007", "Name Sync is back!", new Vector4(0.16f, 0.71f, 0.96f, 1.0f));
+            ImGui.BulletText("Name Sync now works through your usual sync services");
+            ImGui.BulletText("You'll see the CS+ names of people you're paired with, and they'll see yours...but faster!");
+            ImGui.BulletText("Players will need this update, Name Sync turned on, and Simple Heels installed");
+            ImGui.BulletText("Name Text Colour: pick the colour of your name's text, not just the glow");
+            ImGui.Spacing();
+
+            // Try On
+            DrawFeatureSection("\uf553", "Try On", new Vector4(0.4f, 0.9f, 0.4f, 1.0f));
+            ImGui.BulletText("See another one of your Character's outfits on the one you're playing without switching");
+            ImGui.BulletText("Right-click a Design's Apply button, or its card in the Wardrobe");
+            ImGui.Spacing();
+
+            // Plugins You Use
+            DrawFeatureSection("\uf1e6", "Plugins You Use", new Vector4(0.49f, 0.34f, 0.76f, 1.0f));
+            ImGui.BulletText("Don't use Customize+, Honorific or Moodles? Turn them off in Settings > Behaviour");
+            ImGui.BulletText("This prevents the macros from executing commands for plugins you don't use");
+            ImGui.Spacing();
+
+            // Quality of Life
+            DrawFeatureSection("\uf013", "Quality of Life", new Vector4(0.95f, 0.17f, 0.49f, 1.0f));
+            ImGui.BulletText("Honorific: No Colour and No Glow options for titles");
+            ImGui.BulletText("Light Text: a per-Character toggle for white text on Quick Switch when using darker colours");
+            ImGui.BulletText("Snapshot can, once again, create a Glamourer design for you");
+            ImGui.BulletText("Show CS+ in GPose, bypassing Dalamud's 'Hide plugin UI while gpose is active' option");
+            ImGui.BulletText("Both are off by default: find them in Settings > Behaviour");
+            ImGui.BulletText("Beastmaster added to Job Assignments");
+            ImGui.BulletText("Search works from any page and returns you to the page you were on");
+            ImGui.Spacing();
+
+            // Immersive Dialogue
+            DrawFeatureSection("\uf075", "Immersive Dialogue", new Vector4(1.0f, 0.7f, 0.3f, 1.0f));
+            ImGui.BulletText("Fixed a game crash in quests that have you play as an NPC");
+            ImGui.BulletText("Name Sync and Immersive Dialogue now switch off while you're the NPC");
+            ImGui.BulletText("Hopefully fixed crashes in some NPC dialogue");
+            ImGui.BulletText("They/them reworked, so hopefully works smoother");
+            ImGui.BulletText("Fixed some lines losing words when your CS+ name was put in");
+            ImGui.BulletText("Fixed some lines showing your previous Character's name after switching");
+            ImGui.Spacing();
+
+            // Fixes
+            DrawFeatureSection("\uf188", "Fixes", new Vector4(0.7f, 0.7f, 0.75f, 1.0f));
+            ImGui.BulletText("Applying a Character by hand could prevent Character Assignments from applying properly");
+            ImGui.BulletText("Conflict Resolution: mod options set while making a new Design weren't saved to that Design");
+            ImGui.BulletText("Conflict Resolution: saving mod options could apply only some of them");
+            ImGui.BulletText("Conflict Resolution: mod options set on one Design no longer carry over to your other Designs");
+            ImGui.BulletText("Fonts sometimes not loading and dropping you to the Classic layout");
+            ImGui.BulletText("Text too large when Dalamud's global font scale is turned up");
+            ImGui.BulletText("Black nameplate colours showing as a different colour");
             ImGui.Spacing();
         }
 

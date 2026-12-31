@@ -1123,25 +1123,25 @@ namespace CharacterSelectPlugin.Windows
                 }
                 else
                 {
-                    Plugin.Log.Warning($"[Gallery] Auto-refresh failed with status: {response.StatusCode}");
+                    Plugin.Log.Debug($"[Gallery] Auto-refresh failed with status: {response.StatusCode}");
 
                     lastAutoRefresh = DateTime.Now;
 
                     var timeSinceSuccess = DateTime.Now - lastSuccessfulRefresh;
                     if (timeSinceSuccess.TotalMinutes > 15)
                     {
-                        Plugin.Log.Warning($"[Gallery] Auto-refresh has been failing for {timeSinceSuccess.TotalMinutes:F0} minutes");
+                        Plugin.Log.Debug($"[Gallery] Auto-refresh has been failing for {timeSinceSuccess.TotalMinutes:F0} minutes");
                     }
                 }
             }
             catch (HttpRequestException ex)
             {
-                Plugin.Log.Warning($"[Gallery] Auto-refresh network error: {ex.Message}");
+                Plugin.Log.Debug($"[Gallery] Auto-refresh network error: {ex.Message}");
                 lastAutoRefresh = DateTime.Now;
             }
             catch (TaskCanceledException ex) when (ex.InnerException is TimeoutException)
             {
-                Plugin.Log.Warning("[Gallery] Auto-refresh timed out");
+                Plugin.Log.Debug("[Gallery] Auto-refresh timed out");
                 lastAutoRefresh = DateTime.Now;
             }
             catch (Exception ex)
@@ -4305,8 +4305,12 @@ namespace CharacterSelectPlugin.Windows
                 }
                 else
                 {
-                    Plugin.Log.Warning($"Gallery request failed: {response.StatusCode}");
+                    Plugin.Log.Debug($"Gallery request failed: {response.StatusCode}");
                 }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                Plugin.Log.Debug($"Gallery unreachable: {ex.Message}");
             }
             catch (Exception ex)
             {
@@ -4774,12 +4778,12 @@ namespace CharacterSelectPlugin.Windows
                 }
                 else
                 {
-                    Plugin.Log.Warning($"[Gallery] Failed to load announcements: {response.StatusCode}");
+                    Plugin.Log.Debug($"[Gallery] Failed to load announcements: {response.StatusCode}");
                 }
             }
             catch (Exception ex)
             {
-                Plugin.Log.Error($"[Gallery] Error loading announcements: {ex.Message}");
+                Plugin.Log.Debug($"[Gallery] Error loading announcements: {ex.Message}");
             }
         }
 

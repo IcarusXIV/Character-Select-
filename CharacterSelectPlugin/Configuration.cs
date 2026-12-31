@@ -128,6 +128,11 @@ namespace CharacterSelectPlugin
         public bool RosterShowsCharacterName { get; set; } = false;
         public bool EnableCharacterHoverEffects { get; set; } = false;
         public bool UseImGuiFilePicker { get; set; } = false;
+        public bool ShowInGPose { get; set; } = false;
+        public bool SnapshotCreatesGlamourerDesign { get; set; } = false;
+        public bool UseCustomizePlus { get; set; } = true;
+        public bool UseHonorific { get; set; } = true;
+        public bool UseMoodles { get; set; } = true;
         public List<string> PinnedFileBrowserPaths { get; set; } = new();
         public string? LastBrowserDirectory { get; set; }
 
@@ -177,6 +182,8 @@ namespace CharacterSelectPlugin
         public bool EnableConflictResolution { get; set; } = false;
         public bool RespectPenumbraInheritance { get; set; } = false;
         public HashSet<string> SecretModeBlacklistedMods { get; set; } = new();
+        // Collection -> mod -> its own options, while a design's are in place
+        public Dictionary<string, Dictionary<string, Dictionary<string, List<string>>>> UsualModOptions { get; set; } = new();
         public HashSet<string> FollowedPlayers { get; set; } = new();
         [JsonPropertyName("enableDialogueIntegration")]
         public bool EnableDialogueIntegration { get; set; } = false;
@@ -187,29 +194,17 @@ namespace CharacterSelectPlugin
         [JsonPropertyName("replacePronounsInDialogue")]
         public bool ReplacePronounsInDialogue { get; set; } = true;
 
-        [JsonPropertyName("enableSmartGrammarInDialogue")]
-        public bool EnableSmartGrammarInDialogue { get; set; } = true;
-
-        [JsonPropertyName("showDialogueReplacementPreview")]
-        public bool ShowDialogueReplacementPreview { get; set; } = false;
-        // Enhanced dialogue
-        [JsonPropertyName("enableLuaHookDialogue")]
-        public bool EnableLuaHookDialogue { get; set; } = true;
-
         [JsonPropertyName("replaceGenderedTerms")]
         public bool ReplaceGenderedTerms { get; set; } = true;
-
-        [JsonPropertyName("enableAdvancedTitleReplacement")]
-        public bool EnableAdvancedTitleReplacement { get; set; } = true;
 
         [JsonPropertyName("theyThemStyle")]
         public GenderNeutralStyle TheyThemStyle { get; set; } = GenderNeutralStyle.Friend;
 
         [JsonPropertyName("customGenderNeutralTitle")]
         public string CustomGenderNeutralTitle { get; set; } = "friend";
-        
-        [JsonPropertyName("useFlagBasedDialogueOnly")]
-        public bool UseFlagBasedDialogueOnly { get; set; } = true;
+
+        [JsonPropertyName("enableDialogueDebugLog")]
+        public bool EnableDialogueDebugLog { get; set; } = false;
 
         // Name Replacement
         [JsonPropertyName("enableNameReplacement")]
@@ -299,7 +294,6 @@ namespace CharacterSelectPlugin
         [JsonPropertyName("revealActualNamesModifierName")]
         public string RevealActualNamesModifierName { get; set; } = "";
 
-        public bool EnableRaceReplacement { get; set; } = false;
         public DateTime LastSeenAnnouncements { get; set; } = DateTime.MinValue;
         public bool ShowNSFWProfiles { get; set; } = false;
         public int LastAcceptedGalleryTOSVersion { get; set; } = 0;
